@@ -32,7 +32,9 @@ pub fn list(agent: &str, known: &BTreeMap<String, SessionMeta>) -> Vec<SessionMe
         }
         match map.get_mut(&meta.id) {
             Some(existing) => {
-                if !meta.title.is_empty() {
+                // 本地索引里的标题（Codex 的 thread_name）更准，
+                // hook 登记表里的标题只是首个 prompt 或目录名，不能反过来覆盖。
+                if existing.title.is_empty() && !meta.title.is_empty() {
                     existing.title = meta.title.clone();
                 }
                 if !meta.repo.is_empty() {
@@ -103,6 +105,29 @@ fn codex_sessions() -> Vec<SessionMeta> {
         );
     }
     map.into_values().collect()
+}
+
+/// Codex 线程名：`session_index.jsonl` 里的 `thread_name` 才是用户在 Codex 里看到的标题。
+pub fn codex_thread_name(id: &str) -> Option<String> {
+    let home = home()?;
+    let raw = fs::read_to_string(home.join(".codex/session_index.jsonl")).ok()?;
+    for line in raw.lines() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if value.get("id").and_then(|v| v.as_str()) != Some(id) {
+            continue;
+        }
+        let name = value
+            .get("thread_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if !name.is_empty() {
+            return Some(name.to_string());
+        }
+    }
+    None
 }
 
 /// 从 rollout 文件第一行拿 session 的 cwd，只扫最近 60 天的文件。

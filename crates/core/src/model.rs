@@ -247,6 +247,10 @@ pub struct Run {
     /// 绑定的会话：只有该 session 的 hook 能驱动这次运行；为空时首个会话自动绑定。
     #[serde(default)]
     pub bound_session: Option<String>,
+    /// 最近一次在「非绑定会话」里活动的 session_id：
+    /// 面板用它提示「你在另一个对话里干活」，一键改绑过去。
+    #[serde(default)]
+    pub last_hook_session: Option<String>,
     #[serde(default)]
     pub last_decision: Option<LastDecision>,
 }
@@ -351,6 +355,9 @@ pub struct Snapshot {
     pub last_decision: Option<LastDecision>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bound_session: Option<String>,
+    /// 最近在非绑定会话里的活动（与 bound_session 不同时面板才提示改绑）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_session: Option<String>,
     #[serde(default)]
     pub sessions: Vec<SessionView>,
     /// 本次运行选定的 Agent（覆盖节点自带的 agent）。
@@ -460,6 +467,10 @@ impl Snapshot {
                 .collect(),
             last_decision: run.last_decision.clone(),
             bound_session: run.bound_session.clone(),
+            active_session: run
+                .last_hook_session
+                .clone()
+                .filter(|sid| run.bound_session.as_deref() != Some(sid.as_str())),
             sessions: run
                 .sessions
                 .iter()

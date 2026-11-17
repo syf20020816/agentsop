@@ -35,7 +35,23 @@ impl Kernel {
                 runs.insert(run_id, run);
             }
         }
-        let sessions = paths.read_sessions();
+        let mut sessions = paths.read_sessions();
+        // 旧数据里 Codex 会话的标题是仓库目录名，启动时按 thread_name 纠正一次。
+        let mut dirty = false;
+        for meta in sessions.values_mut() {
+            if normalize_agent(&meta.agent) != "codex" {
+                continue;
+            }
+            if let Some(name) = crate::sessions::codex_thread_name(&meta.id) {
+                if meta.title != name {
+                    meta.title = name;
+                    dirty = true;
+                }
+            }
+        }
+        if dirty {
+            let _ = paths.write_sessions(&sessions);
+        }
         Ok(Kernel { paths, runs, sessions })
     }
 
@@ -134,6 +150,7 @@ impl Kernel {
             agent: agent.map(|a| a.to_string()),
             sessions: BTreeMap::new(),
             bound_session: session_id.map(|s| s.to_string()),
+            last_hook_session: None,
             last_decision: None,
         };
         if let Some(sid) = session_id {
@@ -404,16 +421,18 @@ impl Kernel {
     }
 
     /// 手动把运行绑定到某个会话，切换后只有该会话的 hook 能驱动。
-    /// 只有还没开始推进的运行可以改绑；一旦开始就锁定。
-    pub fn bind_session(&mut self, run_id: &str, session_id: &str) -> Result<Snapshot> {
+    /// 默认只有还没开始推进的运行可以改绑；force 用于面板的「改绑到当前活跃会话」
+    /// ——那是人明确的动作，允许覆盖锁定。
+    pub fn bind_session(&mut self, run_id: &str, session_id: &str, force: bool) -> Result<Snapshot> {
         self.mutate(run_id, |run, paths| {
-            if run.sessions_locked() {
+            if !force && run.sessions_locked() {
                 return Err(AppError::invalid_transition(
                     "SOP 已经开始推进，绑定会话不能再改；如需换任务请用「+」新建一次运行",
                 ));
             }
             if session_id.is_empty() {
                 run.bound_session = None;
+                run.last_hook_session = None;
                 return emit(run, paths, "session.unbound", None, serde_json::json!({}));
             }
             let target = run.current.clone().unwrap_or_default();
@@ -421,17 +440,21 @@ impl Kernel {
                 run.sessions.insert(session_id.to_string(), target.clone());
             }
             run.bound_session = Some(session_id.to_string());
+            run.last_hook_session = None;
             emit(
                 run,
                 paths,
                 "session.bound",
                 if target.is_empty() { None } else { Some(&target) },
-                serde_json::json!({ "session_id": session_id }),
+                serde_json::json!({ "session_id": session_id, "force": force }),
             )
         })
     }
 
-    /// 标记所有超时未更新的活跃节点。
+    /// 标记超时未更新的 `active` 节点（Agent 该在跑却没了动静）。
+    ///
+    /// `waiting_human` 不参与超时：等人决策可以无限期挂着，
+    /// 拿它计时会把用户还没处理的待决节点误判成「超时」。
     pub fn sweep_stale(&mut self, limit_minutes: i64) -> Result<Vec<Snapshot>> {
         let threshold = chrono::Utc::now() - chrono::Duration::minutes(limit_minutes);
         let mut changed = Vec::new();
@@ -440,7 +463,7 @@ impl Kernel {
             let Some(run) = self.runs.get(&run_id) else { continue };
             let Some(current) = run.current.clone() else { continue };
             let Some(state) = run.node_state(&current) else { continue };
-            if !matches!(state.status, NodeStatus::Active | NodeStatus::WaitingHuman) {
+            if state.status != NodeStatus::Active {
                 continue;
             }
             let Some(entered) = state.entered_at.clone() else { continue };
@@ -532,13 +555,17 @@ impl Kernel {
                 .and_then(|run| run.bound_session.as_deref()),
         ) {
             if sid != bound {
-                // 不改状态，但把快照带上，让面板刷新会话下拉（新任务才认得出来）。
+                // 不改状态，但记录「你在另一个对话里活动」，
+                // 面板据此提示一键改绑；快照带上，让面板刷新会话下拉。
+                let _ = self.note_hook_session(&run_id, sid);
                 return Ok(HookOutcome {
                     snapshot: self.snapshot(&run_id).ok(),
                     response: serde_json::json!({ "continue": true }),
                     action: "session.ignored".into(),
                 });
             }
+            // 回到绑定会话干活：清掉跨会话活动提示。
+            let _ = self.note_hook_session(&run_id, "");
         }
 
         match hook_event.as_str() {
@@ -775,22 +802,22 @@ impl Kernel {
 
     // ------------------------------------------------------------ 内部
 
-    /// 把 hook 上报的会话写进全局登记表；标题取首个 prompt 的第一行。
+    /// 把 hook 上报的会话写进全局登记表；标题优先取 Codex 的线程名。
     fn touch_session(&mut self, session_id: &str, source: &str, body: &serde_json::Value) {
         let text = |key: &str| body.get(key).and_then(|v| v.as_str()).unwrap_or("");
         let prompt = text("prompt");
         let repo = text("cwd");
-        // 优先用首个 prompt 当标题；只有 SessionStart 时退化为仓库名。
-        let mut title = summarize(&prompt);
-        if title.is_empty() && !repo.is_empty() {
-            title = repo
-                .trim_end_matches('/')
-                .rsplit('/')
-                .next()
-                .unwrap_or("")
-                .to_string();
-        }
         let agent = normalize_agent(source);
+        // Codex 的 thread_name 才是用户在 Codex 里看到的任务标题；
+        // 仓库目录末级名（new-chat-2 之类）只是工作目录，不能当标题。
+        let mut title = if agent == "codex" {
+            crate::sessions::codex_thread_name(session_id).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        if title.is_empty() {
+            title = summarize(&prompt);
+        }
         let ts = now_ts();
         let entry = self
             .sessions
@@ -801,7 +828,8 @@ impl Kernel {
                 updated_at: ts.clone(),
                 ..Default::default()
             });
-        if entry.title.is_empty() && !title.is_empty() {
+        // 线程名是权威标题，改名后要跟着更新；首 prompt 只用来补空。
+        if !title.is_empty() && (entry.title.is_empty() || agent == "codex") {
             entry.title = title;
         }
         if entry.agent.is_empty() && !agent.is_empty() && agent != "generic" {
@@ -812,6 +840,23 @@ impl Kernel {
         }
         entry.updated_at = ts;
         let _ = self.paths.write_sessions(&self.sessions);
+    }
+
+    /// 记录最近一次 hook 活动的会话：sid 为空表示回到绑定会话，清掉提示。
+    /// 这只改 UI 状态，不发事件；标题由面板从 known_sessions 里解析。
+    fn note_hook_session(&mut self, run_id: &str, sid: &str) -> Result<()> {
+        let wanted = if sid.is_empty() { None } else { Some(sid.to_string()) };
+        let Some(run) = self.runs.get_mut(run_id) else {
+            return Ok(());
+        };
+        if run.last_hook_session == wanted {
+            return Ok(()); // 没变化不落盘，hook 很频繁，别刷盘。
+        }
+        run.last_hook_session = wanted;
+        let mut run = run.clone();
+        self.persist(&mut run)?;
+        self.runs.insert(run_id.to_string(), run);
+        Ok(())
     }
 
     fn mutate<F>(&mut self, run_id: &str, f: F) -> Result<Snapshot>
@@ -1011,6 +1056,8 @@ fn retry_node(run: &mut Run, paths: &Paths, node_id: &str) -> Result<()> {
         .unwrap_or(3);
 
     let kind = spec_kind(run, node_id);
+    // 超时会把 question 清掉，重试回到等人节点时补回节点 Prompt，别让人丢了上下文。
+    let spec_prompt = run.node_spec(node_id).and_then(|s| s.prompt.clone());
     if let Some(state) = run.nodes.get_mut(node_id) {
         state.retries = retries;
         state.status = if kind == NodeType::Human {
@@ -1024,6 +1071,9 @@ fn retry_node(run: &mut Run, paths: &Paths, node_id: &str) -> Result<()> {
         } else {
             None
         };
+        if state.status == NodeStatus::WaitingHuman && state.question.is_none() {
+            state.question = spec_prompt;
+        }
         state.completed_at = None;
     }
     run.current = Some(node_id.to_string());

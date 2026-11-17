@@ -216,7 +216,7 @@ async fn bind_session(
         .kernel
         .lock()
         .expect("kernel lock")
-        .bind_session(&id, &body.session_id)?;
+        .bind_session(&id, &body.session_id, false)?;
     st.emit(&snap);
     Ok(Json(snap))
 }

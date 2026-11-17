@@ -371,8 +371,8 @@ body.no-reveal .anim{opacity:1;transform:none;}
           <div class="dmeta"><span class="chip h">等你确认</span><span>claude-code</span></div>
           <div class="pcard"><div class="ph"><span class="lbl">产物</span><span class="acts">3</span></div><div class="qtext mono" style="font-size:9.5px">docs/prd.md · docs/pricing.md</div></div>
         </div>
-        <div class="decision"><span class="btn primary">通过</span><span class="btn danger">打回</span></div>
-        <div class="foot"><span><span class="kb">A</span> 通过　<span class="kb">R</span> 打回</span><span>full · 560</span></div>
+        <div class="decision"><span class="btn primary">通过</span><span class="btn">修改</span><span class="btn danger">打回</span></div>
+        <div class="foot"><span><span class="kb">S</span> 通过　<span class="kb">X</span> 修改　<span class="kb">Z</span> 打回</span><span>full · 560</span></div>
       </div>
     </div>
     <div>
@@ -392,7 +392,7 @@ body.no-reveal .anim{opacity:1;transform:none;}
           </div>
           <div class="card" style="padding:14px 16px">
             <span class="tag">下一步</span>
-            <p style="font-size:16px;margin-top:6px">底部永远只有一个主行动：通过 / 空格填入 / Retry。</p>
+            <p style="font-size:16px;margin-top:6px">底部永远只有一组主行动：通过 / 修改 / 打回；执行交给空格 + Enter。</p>
           </div>
           <div class="card" style="padding:14px 16px">
             <span class="tag">不抢焦点</span>
@@ -523,7 +523,7 @@ body.no-reveal .anim{opacity:1;transform:none;}
 <section>
   <div class="kicker anim d1">人在回路</div>
   <h2 class="anim d2" style="margin-bottom:8px">等待不是错误，紫色不是红色</h2>
-  <p class="anim d3 small" style="color:var(--tx2);margin-bottom:16px">节点需要人工确认时，面板才长高到 560，出现唯一一组动作：通过 / 打回。</p>
+  <p class="anim d3 small" style="color:var(--tx2);margin-bottom:16px">节点需要人工确认时，面板才长高到 560，出现唯一一组动作：通过 / 修改 / 打回。</p>
   <div style="display:flex;gap:30px;align-items:flex-start">
     <div class="panel anim d3" style="width:320px">
       <div class="p-title"><span class="brand"><span class="logo"></span>AgentSOP <span class="dotpin"></span></span><span class="ticons">⌖ ⋯</span></div>
@@ -540,14 +540,15 @@ body.no-reveal .anim{opacity:1;transform:none;}
         <div class="pcard"><div class="ph"><span class="lbl">待你决定</span></div><div class="qtext">定价部分是否要补一张竞品对比表？Agent 已按你的要求重写。</div></div>
         <div class="pcard"><div class="ph"><span class="lbl">产物</span><span class="acts">3</span></div><div class="qtext mono" style="font-size:9.5px">docs/prd.md · docs/pricing.md · +1</div></div>
       </div>
-      <div class="decision"><span class="btn primary">通过</span><span class="btn danger">打回</span></div>
-      <div class="foot"><span><span class="kb">A</span> 通过　<span class="kb">R</span> 打回</span><span>full · 560</span></div>
+      <div class="decision"><span class="btn primary">通过</span><span class="btn">修改</span><span class="btn danger">打回</span></div>
+      <div class="foot"><span><span class="kb">S</span> 通过　<span class="kb">X</span> 修改　<span class="kb">Z</span> 打回</span><span>full · 560</span></div>
     </div>
     <div class="grid2 anim d4" style="gap:14px;flex:1">
       <div class="card" style="padding:15px 17px"><span class="tag">通过</span><p style="font-size:16px;margin-top:6px">立即乐观置 done，快照确认后转实。不弹成功弹窗。</p></div>
+      <div class="card" style="padding:15px 17px;border-color:rgba(47,111,237,.35)"><span class="tag" style="color:var(--accent)">修改</span><p style="font-size:16px;margin-top:6px">在 Codex 里开侧会话，继承当前对话；节点上下文自动带入，改完再决定。</p></div>
       <div class="card" style="padding:15px 17px"><span class="tag">打回</span><p style="font-size:16px;margin-top:6px">备注 ≥ 8 字，避免「不行」这种没法执行的反馈；写回 <code>context.md</code>。</p></div>
       <div class="card" style="padding:15px 17px"><span class="tag">允许一次</span><p style="font-size:16px;margin-top:6px">只放行当前这一次工具调用，不改变节点状态。</p></div>
-      <div class="card" style="padding:15px 17px"><span class="tag">阻断写操作</span><p style="font-size:16px;margin-top:6px">PreToolUse 拦下 <code>git commit</code>，等人批准。这是 Agent 做不到的自律。</p></div>
+      <div class="card" style="grid-column:span 2;padding:15px 17px"><span class="tag">阻断写操作</span><p style="font-size:16px;margin-top:6px">PreToolUse 拦下 <code>git commit</code>，等人批准。这是 Agent 做不到的自律。</p></div>
       <div class="card" style="grid-column:span 2;padding:15px 17px;border-color:rgba(167,139,250,.3)">
         <span class="tag" style="color:var(--human)">关键心法</span>
         <p style="font-size:16px;margin-top:6px">等待是你自己的时间，不是系统的错误。所以是紫色、没有脉冲、不催你。</p>
@@ -632,7 +633,7 @@ body.no-reveal .anim{opacity:1;transform:none;}
         <span class="tag">三条规则</span>
         <p style="font-size:16px;margin-top:6px;line-height:1.7">① 只读主上下文，不写回<br/>② 结论要进主流程，必须由你手动带回<br/>③ 关闭即销毁，不留聊天记录负担</p>
       </div>
-      <div class="pill" style="align-self:flex-start"><i style="background:var(--human);box-shadow:0 0 8px var(--human)"></i>v2 设计 · 当前版本尚未实现</div>
+      <div class="pill" style="align-self:flex-start"><i style="background:var(--ok);box-shadow:0 0 8px var(--ok)"></i>已实现 · 等确认时按 X 唤起 Codex 侧会话</div>
     </div>
   </div>
 </section>
@@ -650,7 +651,7 @@ body.no-reveal .anim{opacity:1;transform:none;}
         <li>Codex / Claude 会话绑定</li>
         <li>绑定后不自动执行，由你掌控</li>
         <li>J/K 选节点 · 空格填入 · Enter 执行</li>
-        <li>通过 / 打回 / 允许一次 / 重试</li>
+        <li>通过 / 修改（Codex 侧会话）/ 打回 / 允许一次</li>
         <li>SOP 编辑：节点增删、Prompt、产物</li>
         <li>默认 Prompt 支持 <code>/</code> 调本机 skill</li>
         <li>保存后立即生效，无需重启</li>
@@ -670,7 +671,7 @@ body.no-reveal .anim{opacity:1;transform:none;}
       </div>
       <div class="card" style="padding:15px 18px;border-color:rgba(245,165,36,.3)">
         <span class="tag" style="color:var(--warn)">下一步</span>
-        <p style="font-size:16px;margin-top:6px">/side 上下文隔离 · 用户直接在 Agent 里执行时，如何自动感知节点状态 · picop Skill 打通</p>
+        <p style="font-size:16px;margin-top:6px">用户直接在 Agent 里执行时，如何自动感知节点状态 · picop Skill 打通 · 侧会话结论回写</p>
       </div>
     </div>
   </div>
@@ -767,10 +768,12 @@ body.no-reveal .anim{opacity:1;transform:none;}
     badge.style.display=(p===2)?'inline-flex':'none';
     var dec=$('demoDecision');
     dec.style.display=(p===2)?'flex':'none';
-    dec.innerHTML=(p===2)?'<span class="btn primary" id="demoApprove">通过</span><span class="btn danger">打回</span>':'';
+    dec.innerHTML=(p===2)?'<span class="btn primary" id="demoApprove">通过</span><span class="btn" id="demoEdit">修改</span><span class="btn danger">打回</span>':'';
     if(p===2){
       var b=$('demoApprove');
       if(b) b.onclick=function(){ approveNow(); };
+      var x=$('demoEdit');
+      if(x) x.onclick=function(){ toast('已在 Codex 里开侧会话，上下文已带入'); };
     }
   }
   function toast(msg){

@@ -86,10 +86,12 @@ pub fn run() {
             if let Some(window) = app.get_webview_window("panel") {
                 style_panel(&window);
                 place_panel(&window);
+                // 启动时就以 alpha=0 常驻窗口列表：全屏 Space 的注册要从头挂上。
+                set_panel_present(&window, false);
             }
 
             app.global_shortcut()
-                .register("Alt+Super+KeyS")
+                .register(PANEL_SHORTCUT)
                 .map_err(|e| format!("注册快捷键失败：{}", e))?;
 
             spawn_snapshot_bridge(app.handle().clone());
@@ -100,7 +102,10 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.hide();
+                // 不能 orderOut：常驻窗口列表才能浮在全屏 Space 上。
+                if let Some(panel) = window.get_webview_window("panel") {
+                    set_panel_present(&panel, false);
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -116,6 +121,7 @@ pub fn run() {
             open_agent_task,
             fill_prompt,
             submit_prompt,
+            open_side_context,
             save_sop,
             save_sop_json,
             get_sop,
@@ -179,7 +185,61 @@ fn style_panel(window: &WebviewWindow) {
     }
     let _ = window.set_always_on_top(true);
     let _ = window.set_visible_on_all_workspaces(true);
+    // vibrancy / always_on_top / workspaces 都会碰窗口属性，最后设悬浮三件套，
+    // 确保我们的行为是最终生效的那份。
+    apply_float_over_fullscreen(window);
 }
+
+/// 让面板浮在所有空间（含原生全屏 App）之上。
+/// 三件套缺一不可：CanJoinAllSpaces 进所有空间、FullScreenAuxiliary 允许
+/// 出现在全屏空间、窗口层级要压过全屏集合（截图浮层用的就是这档）。
+#[cfg(target_os = "macos")]
+fn apply_float_over_fullscreen(window: &WebviewWindow) {
+    use objc2_app_kit::{NSWindow, NSWindowCollectionBehavior};
+    use std::ptr::NonNull;
+    let Ok(ptr) = window.ns_window() else {
+        eprintln!("AgentSOP：拿不到 NSWindow，全屏悬浮可能失效");
+        return;
+    };
+    let Some(non_null) = NonNull::new(ptr) else {
+        return;
+    };
+    let ns_window: &NSWindow = unsafe { non_null.cast().as_ref() };
+    ns_window.setCollectionBehavior(
+        NSWindowCollectionBehavior::CanJoinAllSpaces
+            | NSWindowCollectionBehavior::FullScreenAuxiliary,
+    );
+    ns_window.setLevel(objc2_app_kit::NSScreenSaverWindowLevel);
+    // 全屏悬浮排查：读回 AppKit 的真实状态（设置是否生效、窗口是否被判定可见）。
+    let behavior = ns_window.collectionBehavior();
+    let occlusion = ns_window.occlusionState();
+    debug_nslog(&format!(
+        "apply_float: behavior={:#x} level={} visible={} occluded={:#x} \
+         [expect behavior 0x101: CanJoinAllSpaces|FullScreenAuxiliary, level 1000]",
+        behavior.0,
+        ns_window.level(),
+        ns_window.isVisible(),
+        occlusion.0,
+    ));
+}
+
+/// 全屏悬浮排查用的轻量日志（带毫秒时间戳），出问题能和外部采样对齐。
+fn debug_nslog(msg: &str) {
+    use std::io::Write;
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let path = agentsop_core::store::Paths::default_handle().log_path()
+        .with_file_name("nsdebug.log");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{}.{} {}", ms, format!("{:03}", ms % 1000), msg);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn apply_float_over_fullscreen(_window: &WebviewWindow) {}
 
 /// right center：右边距 24PX，垂直居中。
 fn place_panel(window: &WebviewWindow) {
@@ -197,23 +257,73 @@ fn place_panel(window: &WebviewWindow) {
 }
 
 fn toggle_panel(app: &AppHandle) {
+    debug_nslog("shortcut fired");
     let Some(window) = app.get_webview_window("panel") else {
         return;
     };
-    if window.is_visible().unwrap_or(false) {
-        let _ = window.hide();
+    if panel_present() {
+        set_panel_present(&window, false);
     } else {
         show_panel(app);
     }
 }
 
+/// 面板是否处于「展示」状态。macOS 上隐藏不是 orderOut，而是 alpha=0 + 忽略鼠标：
+/// 窗口常驻窗口列表，才能一直挂在所有 Space（含全屏 Space）上。
+/// 实测 orderOut 再显示的普通 NSWindow 不会回到全屏 Space（occlusion 恒为 0x2000）。
+static PANEL_SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn panel_present() -> bool {
+    PANEL_SHOWN.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+#[cfg(target_os = "macos")]
+fn set_panel_present(window: &WebviewWindow, present: bool) {
+    use objc2::runtime::AnyObject;
+    use objc2_app_kit::NSWindow;
+    use std::ptr::NonNull;
+    apply_float_over_fullscreen(window);
+    let Ok(ptr) = window.ns_window() else {
+        return;
+    };
+    let Some(non_null) = NonNull::new(ptr) else {
+        return;
+    };
+    let ns_window: &NSWindow = unsafe { non_null.cast().as_ref() };
+    if present {
+        ns_window.setAlphaValue(1.0);
+        ns_window.setIgnoresMouseEvents(false);
+        ns_window.makeKeyAndOrderFront(None::<&AnyObject>);
+    } else {
+        ns_window.setAlphaValue(0.0);
+        ns_window.setIgnoresMouseEvents(true);
+        // 不 orderOut：保持挂窗口列表里，全屏 Space 才认它。
+        ns_window.orderFront(None::<&AnyObject>);
+    }
+    PANEL_SHOWN.store(present, std::sync::atomic::Ordering::Relaxed);
+    debug_nslog(&format!("set_panel_present={}", present));
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_panel_present(window: &WebviewWindow, present: bool) {
+    if present {
+        let _ = window.show();
+    } else {
+        let _ = window.hide();
+    }
+    PANEL_SHOWN.store(present, std::sync::atomic::Ordering::Relaxed);
+}
+
 fn show_panel(app: &AppHandle) {
+    debug_nslog("show_panel called");
     let Some(window) = app.get_webview_window("panel") else {
+        debug_nslog("show_panel: panel window not found");
         return;
     };
     place_panel(&window);
-    let _ = window.show();
+    set_panel_present(&window, true);
     let _ = window.set_focus();
+    debug_nslog("show_panel done");
 }
 
 /// 把内核变更（HTTP / IPC 任一来源）推给前端。
@@ -259,27 +369,31 @@ fn bootstrap(state: tauri::State<'_, PanelState>) -> Result<Value, String> {
         .iter()
         .find(|r| r.run_status != agentsop_core::RunStatus::Aborted)
         .cloned();
-    let sops: Vec<Value> = kernel
-        .paths()
-        .list_sops()
-        .into_iter()
-        .filter_map(|name| kernel.paths().load_sop(&name).ok().map(|sop| (name, sop)))
-        .map(|(name, sop)| {
-            json!({
+    let mut sops = Vec::new();
+    let mut broken_sops = Vec::new();
+    for name in kernel.paths().list_sops() {
+        match kernel.paths().load_sop(&name) {
+            Ok(sop) => sops.push(json!({
                 // 以文件名作为 SOP 的唯一标识，避免 YAML 里改名后找不到文件。
                 "name": name,
                 "title": sop.display_title(),
                 "version": sop.version,
                 "nodes": sop.nodes.len(),
-            })
-        })
-        .collect();
+            })),
+            // 加载失败不再静默丢弃：面板要能看到「哪个文件、为什么读不到」。
+            Err(err) => broken_sops.push(json!({
+                "name": name,
+                "error": err.message,
+            })),
+        }
+    }
     Ok(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "port": kernel.paths().port(),
         "run": current,
         "runs": runs,
         "sops": sops,
+        "broken_sops": broken_sops,
     }))
 }
 
@@ -385,11 +499,13 @@ fn bind_session(
     state: tauri::State<'_, PanelState>,
     run_id: String,
     session_id: String,
+    // 面板「改绑到当前活跃会话」时传 true：人明确的动作，覆盖已锁定的绑定。
+    force: Option<bool>,
 ) -> Result<Snapshot, String> {
     let snap = {
         let mut kernel = state.kernel.lock().map_err(|e| e.to_string())?;
         kernel
-            .bind_session(&run_id, &session_id)
+            .bind_session(&run_id, &session_id, force.unwrap_or(false))
             .map_err(err_str)?
     };
     let _ = app.emit(SNAPSHOT_EVENT, &snap);
@@ -466,6 +582,8 @@ fn launch_agent(agent: &str, repo: &str) {
 /// 桌面向 Agent 的 Bundle ID；`open -b` 会把已在运行的 App 拉到前台。
 const CODEX_BUNDLE: &str = "com.openai.codex";
 const CLAUDE_BUNDLE: &str = "com.anthropic.claudefordesktop";
+/// 呼出面板的全局热键（⌥⌘S）。
+const PANEL_SHORTCUT: &str = "Alt+Super+KeyS";
 
 fn activate_app(bundle: &str) -> bool {
     std::process::Command::new("open")
@@ -533,6 +651,49 @@ async fn submit_prompt(agent: Option<String>) -> Result<bool, String> {
     })
     .await
     .map_err(|e| e.to_string())
+}
+
+/// 「修改」：在 Codex 里开一个侧会话（Side chat，继承当前对话上下文），
+/// 把等确认节点的上下文填进去，人可以在侧会话里处理完再回来决定。
+/// 其它 Agent 没有稳定的侧会话入口，只把上下文放进剪贴板。
+#[tauri::command]
+async fn open_side_context(
+    app: tauri::AppHandle,
+    text: String,
+    agent: Option<String>,
+) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !copy_to_clipboard(&text) {
+            return Err("写剪贴板失败".to_string());
+        }
+        let bundle = bundle_for(agent.as_deref());
+        if bundle.is_empty() {
+            return Ok(false);
+        }
+        if !activate_app(bundle) {
+            return Ok(false);
+        }
+        if bundle != CODEX_BUNDLE {
+            return Ok(false);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(260));
+        // ⌘⌥S 同时是 AgentSOP 的全局热键，先让出，才能落到 Codex 的「Open side chat」。
+        let _ = app.global_shortcut().unregister(PANEL_SHORTCUT);
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        let opened = run_osascript(
+            "tell application \"System Events\" to keystroke \"s\" using {command down, option down}",
+        );
+        std::thread::sleep(std::time::Duration::from_millis(420));
+        let pasted = opened
+            && run_osascript(
+                "tell application \"System Events\" to keystroke \"v\" using command down",
+            );
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        let _ = app.global_shortcut().register(PANEL_SHORTCUT);
+        Ok(pasted)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn bundle_for(agent: Option<&str>) -> &'static str {
@@ -618,7 +779,7 @@ fn context_markdown(state: tauri::State<'_, PanelState>, run_id: String) -> Resu
 #[tauri::command]
 fn hide_panel(app: AppHandle) {
     if let Some(window) = app.get_webview_window("panel") {
-        let _ = window.hide();
+        set_panel_present(&window, false);
     }
 }
 

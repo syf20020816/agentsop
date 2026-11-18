@@ -26,7 +26,6 @@ serde_yaml = "0.9"
 chrono = { version = "0.4", features = ["serde"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-# 悬浮在全屏 App 之上需要 NSWindowCollectionBehaviorFullScreenAuxiliary，
-# Tauri 的 set_visible_on_all_workspaces 只设 CanJoinAllSpaces，不够。
-objc2-app-kit = "0.3"
-objc2 = "0.6"
+# 普通 NSWindow 无法浮在全屏 Space 上（orderOut 后回不去，occlusion 恒 0x2000）。
+# 必须转成 NSPanel（非激活面板），Cap / BongoCat 等 overlay 应用同款方案。
+tauri-nspanel = { git = "https://github.com/ahkohd/tauri-nspanel", branch = "v2.1" }

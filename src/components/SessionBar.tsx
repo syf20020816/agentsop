@@ -16,13 +16,13 @@ export function SessionBar(props: {
         <select
           className="sb-select"
           value={props.bound ?? ""}
-          disabled={props.locked || props.options.length === 0}
+          disabled={props.options.length === 0}
           title={
             props.locked
-              ? "已开始推进，不能再改绑；需要换任务请用「+」新建一次运行"
-              : "把这个 SOP 绑定到某个任务；开始推进后锁定"
+              ? "已开始推进：此时改绑按人工强制换绑处理，会写入 run 事件"
+              : "把这个 SOP 绑定到某个任务；开始推进后 hook 自动接入"
           }
-          onChange={(e) => props.onChange(e.target.value, false)}
+          onChange={(e) => props.onChange(e.target.value, props.locked)}
         >
           <option value="">未绑定</option>
           {props.options.map((s) => (

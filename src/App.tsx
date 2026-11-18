@@ -6,7 +6,6 @@ import type { Bootstrap, BrokenSop, KnownSession, Snapshot, SopDoc, SopMeta } fr
 import { STATUS_TEXT } from "./ui/format";
 import { Titlebar } from "./components/Titlebar";
 import { Statusbar } from "./components/Statusbar";
-import { HelpOverlay } from "./components/HelpOverlay";
 import { EditorOverlay } from "./components/EditorOverlay";
 import { EmptyState } from "./components/EmptyState";
 import { SessionBar } from "./components/SessionBar";
@@ -14,6 +13,7 @@ import { NodeRail } from "./components/NodeRail";
 import { NodeDetail } from "./components/NodeDetail";
 import { DecisionBar } from "./components/DecisionBar";
 import { MoreMenu, RunsPop } from "./components/RunPops";
+import { HelpOverlay, type ShortcutMap } from "./components/HelpOverlay";
 import { RejectOverlay } from "./components/RejectOverlay";
 
 export default function App() {
@@ -24,6 +24,20 @@ export default function App() {
   const [brokenSops, setBrokenSops] = useState<BrokenSop[]>([]);
   const [selected, setSelected] = useState<string | null>(null);
   const [overlay, setOverlay] = useState<"none" | "editor" | "help" | "reject">("none");
+  const [shortcuts, setShortcuts] = useState<ShortcutMap>({
+    toggle_panel: "Alt+Super+KeyS",
+    focus_panel: "Super+KeyF",
+    select_next: "KeyJ",
+    select_prev: "KeyK",
+    fill_prompt: "Space",
+    submit_prompt: "Enter",
+    approve: "KeyS",
+    modify: "KeyX",
+    reject: "KeyZ",
+    edit_sop: "Super+KeyK",
+    pin: "KeyP",
+    help: "Shift+Slash",
+  });
   const [pop, setPop] = useState<"none" | "runs" | "more">("none");
   const [toast, setToast] = useState<string | null>(null);
   const [pinned, setPinned] = useState(true);
@@ -212,6 +226,12 @@ export default function App() {
     },
     [say],
   );
+
+  // 面板被按下鼠标时立即抢 key window：非激活面板点击时不一定拿到键盘焦点，
+  // 全屏 App 还会自动把焦点抢回去；不抢的话空格/Enter 会被打到 Codex 里。
+  const claimPanelFocus = useCallback(() => {
+    void invoke("focus_panel").catch(() => {});
+  }, []);
 
   const bindSession = useCallback(
     async (sessionId: string, force = false) => {
@@ -466,6 +486,16 @@ export default function App() {
   }, [snap, shown, bindAgent, say]);
 
   useEffect(() => {
+    // 事件组合键串（与快捷键设置的格式一致）：Super/Ctrl/Alt/Shift + e.code。
+    const comboOf = (e: KeyboardEvent) => {
+      const parts: string[] = [];
+      if (e.metaKey) parts.push("Super");
+      if (e.ctrlKey) parts.push("Ctrl");
+      if (e.altKey) parts.push("Alt");
+      if (e.shiftKey) parts.push("Shift");
+      parts.push(e.code);
+      return parts.join("+");
+    };
     const onKey = (e: KeyboardEvent) => {
       const typing =
         e.target instanceof HTMLElement &&
@@ -478,38 +508,52 @@ export default function App() {
       if (typing) return;
       // 浮层打开时只处理 Esc，避免编辑 SOP 时误触发填入/发送。
       if (overlay !== "none") return;
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        void openEditor();
-        return;
-      }
-      if (e.key === "?") {
-        setOverlay("help");
-        return;
-      }
+      // 把按键翻译成动作：先查用户绑定，↑↓ 固定作为切换节点的别名。
+      const combo = comboOf(e);
+      const action =
+        Object.entries(shortcuts).find(([, c]) => c === combo)?.[0] ??
+        (e.key === "ArrowDown" ? "select_next" : e.key === "ArrowUp" ? "select_prev" : undefined);
+      if (!action) return;
       if (!snap) return;
       const idx = snap.nodes.findIndex((n) => n.id === shown?.id);
-      if (e.key === "j" || e.key === "ArrowDown") {
-        e.preventDefault();
-        setSelected(snap.nodes[Math.min(idx + 1, snap.nodes.length - 1)].id);
-      } else if (e.key === "k" || e.key === "ArrowUp") {
-        e.preventDefault();
-        setSelected(snap.nodes[Math.max(idx - 1, 0)].id);
-      } else if (e.key === " ") {
-        // 空格：把选中节点的 Prompt 填进 Codex，人在 Codex 里改完再回车。
-        e.preventDefault();
-        if (shown && shown.type !== "human") void fillPrompt();
-      } else if (e.key === "Enter") {
-        e.preventDefault();
-        void submitPrompt();
-      } else if (e.key === "s" && canDecide && shown?.status === "waiting_human") {
-        void decide("approve");
-      } else if (e.key === "z" && canDecide && shown?.status === "waiting_human") {
-        setOverlay("reject");
-      } else if (e.key === "x" && canDecide && shown?.status === "waiting_human") {
-        void openSideContext();
-      } else if (e.key === "p") {
-        setPinned((v) => !v);
+      switch (action) {
+        case "edit_sop":
+          e.preventDefault();
+          void openEditor();
+          break;
+        case "help":
+          e.preventDefault();
+          setOverlay("help");
+          break;
+        case "select_next":
+          e.preventDefault();
+          setSelected(snap.nodes[Math.min(idx + 1, snap.nodes.length - 1)].id);
+          break;
+        case "select_prev":
+          e.preventDefault();
+          setSelected(snap.nodes[Math.max(idx - 1, 0)].id);
+          break;
+        case "fill_prompt":
+          // 空格：把选中节点的 Prompt 填进 Codex，人在 Codex 里改完再回车。
+          e.preventDefault();
+          if (shown && shown.type !== "human") void fillPrompt();
+          break;
+        case "submit_prompt":
+          e.preventDefault();
+          void submitPrompt();
+          break;
+        case "approve":
+          if (canDecide && shown?.status === "waiting_human") void decide("approve");
+          break;
+        case "reject":
+          if (canDecide && shown?.status === "waiting_human") setOverlay("reject");
+          break;
+        case "modify":
+          if (canDecide && shown?.status === "waiting_human") void openSideContext();
+          break;
+        case "pin":
+          setPinned((v) => !v);
+          break;
       }
     };
     window.addEventListener("keydown", onKey);
@@ -521,6 +565,7 @@ export default function App() {
     decide,
     overlay,
     pop,
+    shortcuts,
     openEditor,
     fillPrompt,
     submitPrompt,
@@ -548,7 +593,7 @@ export default function App() {
 
   if (!snap) {
     return (
-      <div className="app">
+      <div className="app" onMouseDownCapture={claimPanelFocus}>
         <Titlebar
           runLabel="未选择 SOP"
           pending={0}
@@ -579,11 +624,17 @@ export default function App() {
           <MoreMenu
             onCreateSop={openNewSop}
             onEditSop={sops.length > 0 ? openEditor : null}
-            onHelp={() => setOverlay("help")}
+            onHelp={() => void invoke<ShortcutMap>("get_shortcuts").then(setShortcuts).catch(() => {}).finally(() => setOverlay("help"))}
             onStateDir={null}
           />
         )}
-        {overlay === "help" && <HelpOverlay onClose={() => setOverlay("none")} />}
+        {overlay === "help" && (
+          <HelpOverlay
+            shortcuts={shortcuts}
+            onChange={setShortcuts}
+            onClose={() => setOverlay("none")}
+          />
+        )}
         {editorOverlay}
         {toast && <div className="toast">{toast}</div>}
       </div>
@@ -591,7 +642,7 @@ export default function App() {
   }
 
   return (
-    <div className="app">
+    <div className="app" onMouseDownCapture={claimPanelFocus}>
       <Titlebar
         runLabel={snap.sop.title}
         pending={pendingCount}
@@ -675,12 +726,18 @@ export default function App() {
         <MoreMenu
           onCreateSop={openNewSop}
           onEditSop={openEditor}
-          onHelp={() => setOverlay("help")}
+          onHelp={() => void invoke<ShortcutMap>("get_shortcuts").then(setShortcuts).catch(() => {}).finally(() => setOverlay("help"))}
           onStateDir={() => void invoke("open_state_dir")}
         />
       )}
 
-      {overlay === "help" && <HelpOverlay onClose={() => setOverlay("none")} />}
+      {overlay === "help" && (
+        <HelpOverlay
+          shortcuts={shortcuts}
+          onChange={setShortcuts}
+          onClose={() => setOverlay("none")}
+        />
+      )}
 
       {overlay === "reject" && (
         <RejectOverlay

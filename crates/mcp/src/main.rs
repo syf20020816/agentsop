@@ -3,7 +3,7 @@
 //! 独立进程运行（Agent 会按需 spawn），只做本地 HTTP 薄客户端：
 //! 状态读写全部交给 GUI 里的 Kernel，服务不可达时返回 SERVICE_DOWN 而不崩溃。
 
-use agentsop_core::store::{Paths, DEFAULT_PORT, PORT_RANGE};
+use agentsop_core::store::{DEFAULT_PORT, PORT_RANGE, Paths};
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
@@ -69,7 +69,13 @@ fn main() {
                 "error": { "code": err.code, "message": err.message }
             }),
         };
-        if writeln!(out, "{}", serde_json::to_string(&payload).unwrap_or_default()).is_err() {
+        if writeln!(
+            out,
+            "{}",
+            serde_json::to_string(&payload).unwrap_or_default()
+        )
+        .is_err()
+        {
             break;
         }
         let _ = out.flush();
@@ -159,6 +165,18 @@ fn tool_defs() -> Vec<Value> {
             }
         }),
         json!({
+            "name": "sop_jump_node",
+            "description": "乱序推进：把运行切到未开始的节点直接做（当前节点回到 pending）。人在会话里想先做后面的节点时用，跳转在面板上留事件痕迹。",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "node_id": { "type": "string" },
+                    "run_id": { "type": "string" }
+                },
+                "required": ["node_id"]
+            }
+        }),
+        json!({
             "name": "sop_request_decision",
             "description": "请人在面板上做决策。blocking=true 时长轮询最多 90 秒，人一旦回答立即返回 approved/rejected；超时返回 pending，可稍后再查。",
             "inputSchema": {
@@ -197,16 +215,23 @@ impl ToolError {
 
 fn tools_call(params: &Value) -> Result<Value, RpcError> {
     let name = params.get("name").and_then(|v| v.as_str()).unwrap_or("");
-    let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+    let args = params
+        .get("arguments")
+        .cloned()
+        .unwrap_or_else(|| json!({}));
     let result = match name {
         "sop_status" => tool_status(&args),
         "sop_context" => tool_context(&args),
         "sop_next" => tool_next(&args),
         "sop_list_nodes" => tool_list_nodes(&args),
         "sop_complete_node" => tool_complete(&args),
+        "sop_jump_node" => tool_jump(&args),
         "sop_request_decision" => tool_request_decision(&args),
         "sop_list_runs" => tool_list_runs(),
-        other => Err(ToolError::new("UNKNOWN_TOOL", format!("未知工具 {}", other))),
+        other => Err(ToolError::new(
+            "UNKNOWN_TOOL",
+            format!("未知工具 {}", other),
+        )),
     };
     match result {
         Ok(value) => Ok(json!({
@@ -223,8 +248,10 @@ fn tools_call(params: &Value) -> Result<Value, RpcError> {
     }
 }
 
-fn arg_run<'a>(args: &'a Value) -> Option<&'a str> {
-    args.get("run_id").and_then(|v| v.as_str()).filter(|s| !s.is_empty())
+fn arg_run(args: &Value) -> Option<&str> {
+    args.get("run_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
 }
 
 fn tool_status(args: &Value) -> Result<Value, ToolError> {
@@ -262,7 +289,9 @@ fn tool_next(args: &Value) -> Result<Value, ToolError> {
     let current = snap["current_node"].as_str().unwrap_or("");
     let nodes = snap["nodes"].as_array().cloned().unwrap_or_default();
     if current.is_empty() {
-        return Ok(json!({ "run_id": snap["run_id"], "current": Value::Null, "next": Value::Null }));
+        return Ok(
+            json!({ "run_id": snap["run_id"], "current": Value::Null, "next": Value::Null }),
+        );
     }
     let index = nodes.iter().position(|n| n["id"] == current);
     let current_node = index.map(|i| &nodes[i]);
@@ -337,9 +366,29 @@ fn tool_complete(args: &Value) -> Result<Value, ToolError> {
         })
         .unwrap_or_default();
     let body = json!({ "run_id": arg_run(args), "evidence": evidence });
-    let snap = http("POST", &format!("/v1/nodes/{}/complete", node_id), Some(body))
-        .map_err(tool_err)?;
-    Ok(json!({ "run_id": snap["run_id"], "current_node": snap["current_node"], "run_status": snap["run_status"] }))
+    let snap = http(
+        "POST",
+        &format!("/v1/nodes/{}/complete", node_id),
+        Some(body),
+    )
+    .map_err(tool_err)?;
+    Ok(
+        json!({ "run_id": snap["run_id"], "current_node": snap["current_node"], "run_status": snap["run_status"] }),
+    )
+}
+
+fn tool_jump(args: &Value) -> Result<Value, ToolError> {
+    let node_id = args
+        .get("node_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ToolError::new("INVALID_ARGUMENT", "缺少 node_id"))?;
+    let body = json!({ "run_id": arg_run(args) });
+    let snap =
+        http("POST", &format!("/v1/nodes/{}/jump", node_id), Some(body)).map_err(tool_err)?;
+    Ok(
+        json!({ "run_id": snap["run_id"], "current_node": snap["current_node"], "run_status": snap["run_status"] }),
+    )
 }
 
 fn tool_request_decision(args: &Value) -> Result<Value, ToolError> {
@@ -349,7 +398,10 @@ fn tool_request_decision(args: &Value) -> Result<Value, ToolError> {
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
         .ok_or_else(|| ToolError::new("INVALID_ARGUMENT", "缺少 question"))?;
-    let blocking = args.get("blocking").and_then(|v| v.as_bool()).unwrap_or(true);
+    let blocking = args
+        .get("blocking")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(true);
     let body = json!({
         "run_id": arg_run(args),
         "node_id": args.get("node_id").cloned().unwrap_or(Value::Null),
@@ -359,7 +411,12 @@ fn tool_request_decision(args: &Value) -> Result<Value, ToolError> {
     let snap = http("POST", "/v1/decisions/request", Some(body)).map_err(tool_err)?;
     let run_id = snap["run_id"].as_str().unwrap_or("").to_string();
     let node_id = snap["current_node"].as_str().unwrap_or("").to_string();
-    let ticket = format!("{}:{}:{}", run_id, node_id, snap["seq"].as_u64().unwrap_or(0));
+    let ticket = format!(
+        "{}:{}:{}",
+        run_id,
+        node_id,
+        snap["seq"].as_u64().unwrap_or(0)
+    );
     if !blocking {
         return Ok(json!({ "ticket": ticket, "status": "pending" }));
     }
@@ -376,7 +433,11 @@ fn tool_request_decision(args: &Value) -> Result<Value, ToolError> {
         if !still_waiting {
             let decision = latest.get("last_decision").cloned().unwrap_or(Value::Null);
             let action = decision["action"].as_str().unwrap_or("");
-            let status = if action == "reject" { "rejected" } else { "approved" };
+            let status = if action == "reject" {
+                "rejected"
+            } else {
+                "approved"
+            };
             return Ok(json!({
                 "ticket": ticket,
                 "status": status,
@@ -459,9 +520,10 @@ fn rpc_err(err: HttpError) -> RpcError {
 fn resources_read(params: &Value) -> Result<Value, RpcError> {
     let uri = params.get("uri").and_then(|v| v.as_str()).unwrap_or("");
     let contents = if let Some(rest) = uri.strip_prefix("agentsop://run/") {
-        let (run_id, kind) = rest
-            .split_once('/')
-            .ok_or_else(|| RpcError { code: -32602, message: "资源 URI 非法".into() })?;
+        let (run_id, kind) = rest.split_once('/').ok_or_else(|| RpcError {
+            code: -32602,
+            message: "资源 URI 非法".into(),
+        })?;
         match kind {
             "context" => {
                 let value = http("GET", &format!("/v1/context?run_id={}", run_id), None)
@@ -481,18 +543,25 @@ fn resources_read(params: &Value) -> Result<Value, RpcError> {
                     "text": pretty(&value)
                 })
             }
-            _ => return Err(RpcError { code: -32602, message: "未知资源类型".into() }),
+            _ => {
+                return Err(RpcError {
+                    code: -32602,
+                    message: "未知资源类型".into(),
+                });
+            }
         }
     } else if let Some(name) = uri.strip_prefix("agentsop://sop/") {
-        let value = http("GET", &format!("/v1/sops/{}", name), None)
-            .map_err(rpc_err)?;
+        let value = http("GET", &format!("/v1/sops/{}", name), None).map_err(rpc_err)?;
         json!({
             "uri": uri,
             "mimeType": "application/yaml",
             "text": value["yaml"].as_str().unwrap_or("")
         })
     } else {
-        return Err(RpcError { code: -32602, message: "未知资源 URI".into() });
+        return Err(RpcError {
+            code: -32602,
+            message: "未知资源 URI".into(),
+        });
     };
     Ok(json!({ "contents": [contents] }))
 }
@@ -509,10 +578,9 @@ fn snapshot(run_id: Option<&str>) -> Result<Value, ToolError> {
 
 fn tool_err(err: HttpError) -> ToolError {
     match err {
-        HttpError::Connect => ToolError::new(
-            "SERVICE_DOWN",
-            "AgentSOP 未运行：请先打开应用或按 ⌥⌘S",
-        ),
+        HttpError::Connect => {
+            ToolError::new("SERVICE_DOWN", "AgentSOP 未运行：请先打开应用或按 ⌥⌘S")
+        }
         HttpError::Api { code, message, .. } => ToolError::new(&code, message),
     }
 }
@@ -547,10 +615,10 @@ fn candidate_ports() -> Vec<u16> {
     if let Some(port) = *PORT_CACHE.lock().expect("port cache") {
         ports.push(port);
     }
-    if let Some(port) = Paths::default_handle().port() {
-        if !ports.contains(&port) {
-            ports.push(port);
-        }
+    if let Some(port) = Paths::default_handle().port()
+        && !ports.contains(&port)
+    {
+        ports.push(port);
     }
     for offset in 0..PORT_RANGE {
         let port = DEFAULT_PORT + offset;
@@ -588,7 +656,9 @@ fn request(port: u16, method: &str, path: &str, body: Option<Value>) -> Result<V
     let _ = stream.flush();
 
     let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).map_err(|_| HttpError::Connect)?;
+    stream
+        .read_to_end(&mut raw)
+        .map_err(|_| HttpError::Connect)?;
     let text = String::from_utf8_lossy(&raw).to_string();
     let Some((head, body)) = text.split_once("\r\n\r\n") else {
         return Err(HttpError::Connect);

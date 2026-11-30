@@ -161,9 +161,10 @@ pub fn run() {
             snapshot,
             decide,
             complete_node,
+            restart_node,
+            jump_node,
             start_run,
             bind_session,
-            new_session,
             list_agent_sessions,
             list_skills,
             open_agent_task,
@@ -193,12 +194,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let quit = MenuItem::with_id(app, "quit", "退出 AgentSOP", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
-        &[
-            &open,
-            &state,
-            &PredefinedMenuItem::separator(app)?,
-            &quit,
-        ],
+        &[&open, &state, &PredefinedMenuItem::separator(app)?, &quit],
     )?;
 
     let mut builder = TrayIconBuilder::with_id("agentsop")
@@ -250,7 +246,7 @@ fn convert_to_panel(window: &WebviewWindow) {
             return;
         }
     };
-    let _ = panel.set_level(PanelLevel::Floating.value());
+    panel.set_level(PanelLevel::Floating.value());
     // nonactivating_panel：出现时不把别的 App 挤下全屏。
     let _ = panel.add_style_mask(StyleMask::empty().nonactivating_panel().into());
     // 进全屏 Space + 跟随所有 Space。
@@ -449,8 +445,12 @@ fn debug_nslog(msg: &str) {
     let path = agentsop_core::store::Paths::default_handle()
         .log_path()
         .with_file_name("nsdebug.log");
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
-        let _ = writeln!(f, "{}.{} {}", ms, format!("{:03}", ms % 1000), msg);
+    if let Ok(mut f) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(f, "{}.{:03} {}", ms, ms % 1000, msg);
     }
 }
 
@@ -500,7 +500,7 @@ fn spawn_stale_sweeper(app: AppHandle) {
 // ---------------------------------------------------------------- IPC
 
 fn err_str(err: agentsop_core::AppError) -> String {
-    serde_json::to_string(&err.to_json()).unwrap_or_else(|_| err.message)
+    serde_json::to_string(&err.to_json()).unwrap_or(err.message)
 }
 
 #[tauri::command]
@@ -541,7 +541,10 @@ fn bootstrap(state: tauri::State<'_, PanelState>) -> Result<Value, String> {
 }
 
 #[tauri::command]
-fn snapshot(state: tauri::State<'_, PanelState>, run_id: Option<String>) -> Result<Option<Snapshot>, String> {
+fn snapshot(
+    state: tauri::State<'_, PanelState>,
+    run_id: Option<String>,
+) -> Result<Option<Snapshot>, String> {
     let kernel = state.kernel.lock().map_err(|e| e.to_string())?;
     let id = run_id.or_else(|| kernel.active_run_id());
     match id {
@@ -564,6 +567,38 @@ fn decide(
         kernel
             .decide(&run_id, &node_id, action, note.as_deref().unwrap_or(""))
             .map_err(err_str)?
+    };
+    let _ = app.emit(SNAPSHOT_EVENT, &snap);
+    Ok(snap)
+}
+
+/// 重启已完成的节点：改完并通过后，继续后续流程（已完成的后续节点不重跑）。
+#[tauri::command]
+fn restart_node(
+    app: AppHandle,
+    state: tauri::State<'_, PanelState>,
+    run_id: String,
+    node_id: String,
+) -> Result<Snapshot, String> {
+    let snap = {
+        let mut kernel = state.kernel.lock().map_err(|e| e.to_string())?;
+        kernel.restart_node(&run_id, &node_id).map_err(err_str)?
+    };
+    let _ = app.emit(SNAPSHOT_EVENT, &snap);
+    Ok(snap)
+}
+
+/// 乱序推进：把运行切到未开始的节点直接做，原当前节点回到 pending（证据保留）。
+#[tauri::command]
+fn jump_node(
+    app: AppHandle,
+    state: tauri::State<'_, PanelState>,
+    run_id: String,
+    node_id: String,
+) -> Result<Snapshot, String> {
+    let snap = {
+        let mut kernel = state.kernel.lock().map_err(|e| e.to_string())?;
+        kernel.jump_node(&run_id, &node_id).map_err(err_str)?
     };
     let _ = app.emit(SNAPSHOT_EVENT, &snap);
     Ok(snap)
@@ -620,7 +655,10 @@ fn list_agent_sessions(
     agent: String,
 ) -> Result<Vec<SessionMeta>, String> {
     let kernel = state.kernel.lock().map_err(|e| e.to_string())?;
-    Ok(agentsop_core::sessions::list(&agent, &kernel.session_registry()))
+    Ok(agentsop_core::sessions::list(
+        &agent,
+        kernel.session_registry(),
+    ))
 }
 
 /// 编辑器里默认 Prompt 的 `/` 补全：列出该 Agent 本机安装的 skill。
@@ -655,50 +693,7 @@ fn bind_session(
     Ok(snap)
 }
 
-/// 「+」：让 Agent 新建一个任务。
-/// - 还没开始推进：只唤起 Agent，新任务出现在会话下拉里由用户自己选绑定。
-/// - 已经开始推进：以同一 SOP/仓库开一次新运行（绑定已锁定），新任务接入后自动绑定。
-#[tauri::command]
-fn new_session(
-    app: AppHandle,
-    state: tauri::State<'_, PanelState>,
-    run_id: String,
-) -> Result<Snapshot, String> {
-    let (current, sop_name, repo, agent) = {
-        let kernel = state.kernel.lock().map_err(|e| e.to_string())?;
-        let snap = kernel.snapshot(&run_id).map_err(err_str)?;
-        let agent = snap
-            .nodes
-            .iter()
-            .find(|n| Some(&n.id) == snap.current_node.as_ref())
-            .and_then(|n| n.agent.clone())
-            .unwrap_or_default();
-        let run = kernel.run(&run_id).map_err(err_str)?;
-        (snap, run.sop.sop.clone(), run.repo.clone(), agent)
-    };
-
-    if !current.session_locked {
-        launch_agent(&agent, &repo);
-        return Ok(current);
-    }
-
-    let snap = {
-        let mut kernel = state.kernel.lock().map_err(|e| e.to_string())?;
-        kernel
-            .start_run_bound(
-                &sop_name,
-                &repo,
-                std::collections::BTreeMap::new(),
-                Some(&agent),
-                None,
-            )
-            .map_err(err_str)?
-    };
-    let _ = app.emit(SNAPSHOT_EVENT, &snap);
-    launch_agent(&agent, &repo);
-    Ok(snap)
-}
-
+/// 「+」：面板回到初始绑定界面（由前端切换视图），后端只保留唤起 Agent 的能力。
 /// 尽力打开对应 Agent 的新会话；做不到就静默失败，由“新运行等接入”兜底。
 fn launch_agent(agent: &str, repo: &str) {
     match agent {
@@ -708,15 +703,11 @@ fn launch_agent(agent: &str, repo: &str) {
                 .spawn();
         }
         // Codex 用桌面版（Codex 界面）：CLI 只在终端里跑，不符合“在 Codex 里执行”。
-        "codex" => {
-            if !activate_app(CODEX_BUNDLE) {
-                let _ = launch_terminal(repo, "codex");
-            }
+        "codex" if !activate_app(CODEX_BUNDLE) => {
+            let _ = launch_terminal(repo, "codex");
         }
-        "claude-code" | "claude" => {
-            if !activate_app(CLAUDE_BUNDLE) {
-                let _ = launch_terminal(repo, "claude");
-            }
+        "claude-code" | "claude" if !activate_app(CLAUDE_BUNDLE) => {
+            let _ = launch_terminal(repo, "claude");
         }
         _ => {}
     }
@@ -729,18 +720,18 @@ const CLAUDE_BUNDLE: &str = "com.anthropic.claudefordesktop";
 /// 全部可绑定动作与默认键位。全局键在 Rust 侧注册（系统级生效），
 /// 面板内键位由前端 keydown 匹配；两者都持久化到 shortcuts.json。
 const DEFAULT_SHORTCUTS: &[(&str, &str)] = &[
-    ("toggle_panel", "Alt+Super+KeyS"),  // ⌥⌘S
-    ("focus_panel", "Super+KeyF"),       // ⌘F
-    ("select_next", "KeyJ"),             // J：下一个节点
-    ("select_prev", "KeyK"),             // K：上一个节点
-    ("fill_prompt", "Space"),            // 空格：填入 Prompt
-    ("submit_prompt", "Enter"),          // 回车：发送执行
-    ("approve", "KeyS"),                 // S：通过
-    ("modify", "KeyX"),                  // X：开侧会话修改
-    ("reject", "KeyZ"),                  // Z：打回
-    ("edit_sop", "Super+KeyK"),          // ⌘K：编辑 SOP
-    ("pin", "KeyP"),                     // P：固定面板
-    ("help", "Shift+Slash"),             // ?：快捷键说明
+    ("toggle_panel", "Alt+Super+KeyS"), // ⌥⌘S
+    ("focus_panel", "Super+KeyF"),      // ⌘F
+    ("select_next", "KeyJ"),            // J：下一个节点
+    ("select_prev", "KeyK"),            // K：上一个节点
+    ("fill_prompt", "Space"),           // 空格：填入 Prompt
+    ("submit_prompt", "Enter"),         // 回车：发送执行
+    ("approve", "KeyS"),                // S：通过
+    ("modify", "KeyX"),                 // X：开侧会话修改
+    ("reject", "KeyZ"),                 // Z：打回
+    ("edit_sop", "Super+KeyK"),         // ⌘K：编辑 SOP
+    ("pin", "KeyP"),                    // P：固定面板
+    ("help", "Shift+Slash"),            // ?：快捷键说明
 ];
 
 fn default_shortcuts() -> std::collections::HashMap<String, String> {
@@ -765,12 +756,7 @@ fn current_shortcut(action: &str) -> String {
         .expect("shortcuts lock")
         .as_ref()
         .and_then(|m| m.get(action).cloned())
-        .unwrap_or_else(|| {
-            default_shortcuts()
-                .get(action)
-                .cloned()
-                .unwrap_or_default()
-        })
+        .unwrap_or_else(|| default_shortcuts().get(action).cloned().unwrap_or_default())
 }
 
 fn shortcuts_path() -> std::path::PathBuf {
@@ -781,15 +767,14 @@ fn shortcuts_path() -> std::path::PathBuf {
 
 fn load_shortcuts() -> std::collections::HashMap<String, String> {
     let mut map = default_shortcuts();
-    if let Ok(raw) = std::fs::read_to_string(shortcuts_path()) {
-        if let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(&raw)
-        {
-            for (key, value) in obj {
-                if let Some(combo) = value.as_str() {
-                    if map.contains_key(&key) {
-                        map.insert(key, combo.to_string());
-                    }
-                }
+    if let Ok(raw) = std::fs::read_to_string(shortcuts_path())
+        && let Ok(serde_json::Value::Object(obj)) = serde_json::from_str::<serde_json::Value>(&raw)
+    {
+        for (key, value) in obj {
+            if let Some(combo) = value.as_str()
+                && map.contains_key(&key)
+            {
+                map.insert(key, combo.to_string());
             }
         }
     }
@@ -883,10 +868,10 @@ fn copy_to_clipboard(text: &str) -> bool {
     let Ok(mut child) = Command::new("pbcopy").stdin(Stdio::piped()).spawn() else {
         return false;
     };
-    if let Some(stdin) = child.stdin.as_mut() {
-        if stdin.write_all(text.as_bytes()).is_err() {
-            return false;
-        }
+    if let Some(stdin) = child.stdin.as_mut()
+        && stdin.write_all(text.as_bytes()).is_err()
+    {
+        return false;
     }
     child.wait().map(|s| s.success()).unwrap_or(false)
 }
@@ -906,7 +891,10 @@ async fn fill_prompt(text: String, agent: Option<String>) -> Result<bool, String
                 "tell application \"System Events\" to keystroke \"v\" using command down",
             ));
         }
-        Ok(activate_and_send(bundle, "keystroke \"v\" using command down"))
+        Ok(activate_and_send(
+            bundle,
+            "keystroke \"v\" using command down",
+        ))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -948,10 +936,7 @@ async fn open_side_context(
         let toggle_combo = current_shortcut("toggle_panel");
         let _ = app.global_shortcut().unregister(toggle_combo.as_str());
         // 激活并等 Codex 真正到前台，再按 ⌘⌥S 打开侧会话。
-        let opened = activate_and_send(
-            bundle,
-            "keystroke \"s\" using {command down, option down}",
-        );
+        let opened = activate_and_send(bundle, "keystroke \"s\" using {command down, option down}");
         std::thread::sleep(std::time::Duration::from_millis(420));
         let pasted = opened
             && run_osascript(
@@ -1020,7 +1005,9 @@ fn save_sop_json(
     let mut kernel = state.kernel.lock().map_err(|e| e.to_string())?;
     kernel.paths().save_sop(&name, &yaml).map_err(err_str)?;
     // 改名时运行里记的还是旧名，两个名字都要匹配。
-    let from = prev.filter(|p| !p.is_empty()).unwrap_or_else(|| name.clone());
+    let from = prev
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| name.clone());
     let runs = kernel.reload_sop(&from, &name).map_err(err_str)?;
     Ok(json!({ "ok": true, "yaml": yaml, "runs": runs }))
 }

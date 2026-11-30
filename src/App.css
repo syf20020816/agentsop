@@ -995,6 +995,10 @@ button {
   border-radius: 5px;
 }
 
+.task-search {
+  margin-bottom: 4px;
+}
+
 .task-list {
   display: flex;
   flex-direction: column;

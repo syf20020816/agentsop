@@ -26,6 +26,8 @@ export interface NodeView {
   entered_at?: string;
   completed_at?: string;
   evidence: Evidence[];
+  /** 会话里提前做过、流程还没走到时的产出痕迹（仅未完成节点有值）。 */
+  pre_evidence?: Evidence[];
   pending_decision?: { question: string; since: string };
   default_prompt?: string;
   prompt?: string;
@@ -39,6 +41,9 @@ export interface Snapshot {
   seq: number;
   current_node?: string | null;
   nodes: NodeView[];
+  edges?: { from: string; to: string; kind: string }[];
+  agent?: string | null;
+  repo: string;
   bound_session?: string;
   active_session?: string | null;
   sessions: { id: string; node_id: string; bound: boolean; title?: string; agent?: string }[];

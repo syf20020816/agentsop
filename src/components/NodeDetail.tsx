@@ -75,6 +75,24 @@ export function NodeDetail(props: {
         </div>
       )}
 
+      {(node.pre_evidence?.length ?? 0) > 0 && node.status !== "done" && (
+        <div className="card">
+          <div className="card-head">
+            <span className="lbl">提前产出</span>
+            <span className="card-count">{node.pre_evidence!.length}</span>
+          </div>
+          {node.pre_evidence!.slice(0, 2).map((ev, i) => (
+            <div className="ev" key={`${ev.label}-${i}`}>
+              <span style={{ width: 10, height: 10, color: "var(--as-text-3)" }}>{ICON.file}</span>
+              <span className={`ev-name ${ev.kind === "artifact" ? "is-missing" : ""}`}>
+                {ev.label}
+              </span>
+            </div>
+          ))}
+          <div className="hint">会话里已提前做过这个节点；到达后 Stop 会自动并入产物。</div>
+        </div>
+      )}
+
       {node.status === "pending" && (
         <div className="muted">这一步还没开始。当前节点完成后自动进入。</div>
       )}

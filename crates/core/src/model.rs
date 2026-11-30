@@ -54,15 +54,11 @@ pub enum DecisionAction {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[derive(Default)]
 pub enum EdgeKind {
+    #[default]
     Normal,
     Retry,
-}
-
-impl Default for EdgeKind {
-    fn default() -> Self {
-        EdgeKind::Normal
-    }
 }
 
 // ---------------------------------------------------------------- SOP 定义
@@ -201,6 +197,9 @@ pub struct NodeState {
     pub completed_at: Option<String>,
     #[serde(default)]
     pub evidence: Vec<Evidence>,
+    /// 会话里提前做过、流程还没走到时的产出痕迹（UserPromptSubmit 意图匹配登记，不含 prompt 全文）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pre_evidence: Vec<Evidence>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_since: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -219,6 +218,7 @@ impl NodeState {
             entered_at: None,
             completed_at: None,
             evidence: Vec::new(),
+            pre_evidence: Vec::new(),
             pending_since: None,
             question: None,
             halted: false,
@@ -325,6 +325,9 @@ pub struct NodeView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub completed_at: Option<String>,
     pub evidence: Vec<Evidence>,
+    /// 提前产出痕迹（仅未完成节点展示）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pre_evidence: Vec<Evidence>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending_decision: Option<PendingDecision>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -363,6 +366,9 @@ pub struct Snapshot {
     /// 本次运行选定的 Agent（覆盖节点自带的 agent）。
     #[serde(default)]
     pub agent: Option<String>,
+    /// 运行绑定的仓库路径，切会话新建运行时沿用。
+    #[serde(default)]
+    pub repo: String,
     /// 全局见过的会话（跨运行），供“还没开始”时挑一个绑定。
     #[serde(default)]
     pub known_sessions: Vec<SessionMeta>,
@@ -406,7 +412,11 @@ impl Snapshot {
             .iter()
             .enumerate()
             .map(|(i, spec)| {
-                let st = run.nodes.get(&spec.id).cloned().unwrap_or_else(|| NodeState::new(&spec.id));
+                let st = run
+                    .nodes
+                    .get(&spec.id)
+                    .cloned()
+                    .unwrap_or_else(|| NodeState::new(&spec.id));
                 let pending = if st.status == NodeStatus::WaitingHuman {
                     Some(PendingDecision {
                         question: st
@@ -415,7 +425,10 @@ impl Snapshot {
                             .or_else(|| spec.prompt.clone())
                             .unwrap_or_else(|| "确认是否通过".to_string()),
                         options: None,
-                        since: st.pending_since.clone().unwrap_or_else(|| run.updated_at.clone()),
+                        since: st
+                            .pending_since
+                            .clone()
+                            .unwrap_or_else(|| run.updated_at.clone()),
                     })
                 } else {
                     None
@@ -432,6 +445,7 @@ impl Snapshot {
                     entered_at: st.entered_at.clone(),
                     completed_at: st.completed_at.clone(),
                     evidence: st.evidence.clone(),
+                    pre_evidence: st.pre_evidence.clone(),
                     pending_decision: pending,
                     default_prompt: spec.default_prompt.clone(),
                     prompt: spec.prompt.clone(),
@@ -466,6 +480,7 @@ impl Snapshot {
                 })
                 .collect(),
             last_decision: run.last_decision.clone(),
+            repo: run.repo.clone(),
             bound_session: run.bound_session.clone(),
             active_session: run
                 .last_hook_session

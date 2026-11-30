@@ -46,12 +46,21 @@ fn agent_can_request_decision_and_resume() {
         )
         .expect("request");
     assert_eq!(halted.nodes[0].status, NodeStatus::WaitingHuman);
-    let question = &halted.nodes[0].pending_decision.as_ref().expect("pending").question;
+    let question = &halted.nodes[0]
+        .pending_decision
+        .as_ref()
+        .expect("pending")
+        .question;
     assert!(question.contains("B 端"));
     assert!(question.contains("选项"));
 
     let resumed = k
-        .decide(&snap.run_id, "analyze", DecisionAction::Approve, "按 B 端写")
+        .decide(
+            &snap.run_id,
+            "analyze",
+            DecisionAction::Approve,
+            "按 B 端写",
+        )
         .expect("decide");
     assert_eq!(resumed.current_node.as_deref(), Some("analyze"));
     assert_eq!(resumed.nodes[0].status, NodeStatus::Active);
@@ -72,7 +81,10 @@ fn full_flow_with_review_and_default_prompt() {
     assert_eq!(snap.current_node.as_deref(), Some("analyze"));
     let first = &snap.nodes[0];
     assert_eq!(first.status, NodeStatus::Active);
-    assert_eq!(first.default_prompt.as_deref(), Some("/analysis 分析 docs/interview.md"));
+    assert_eq!(
+        first.default_prompt.as_deref(),
+        Some("/analysis 分析 docs/interview.md")
+    );
 
     // 01 完成 → 02 运行中
     snap = k.complete_node(&snap.run_id, "analyze", vec![]).unwrap();
@@ -149,7 +161,11 @@ fn artifacts_gate_stop_event() {
     let (_dir, mut k) = temp_kernel();
     let repo = tempfile::tempdir().unwrap();
     let mut snap = k
-        .start_run("prd-to-ship", repo.path().to_str().unwrap(), Default::default())
+        .start_run(
+            "prd-to-ship",
+            repo.path().to_str().unwrap(),
+            Default::default(),
+        )
         .unwrap();
     snap = k.complete_node(&snap.run_id, "analyze", vec![]).unwrap();
 
@@ -185,9 +201,7 @@ fn artifacts_gate_stop_event() {
 #[test]
 fn guard_denies_while_a_blocking_node_waits_for_human() {
     let (_dir, mut k) = temp_kernel();
-    let mut snap = k
-        .start_run("prd-to-ship", ".", Default::default())
-        .unwrap();
+    let mut snap = k.start_run("prd-to-ship", ".", Default::default()).unwrap();
     snap = k.complete_node(&snap.run_id, "analyze", vec![]).unwrap();
     // 02 有待确认的 review + blocking:true + guard.deny
     snap = k.complete_node(&snap.run_id, "draft_prd", vec![]).unwrap();
@@ -224,9 +238,7 @@ fn guard_denies_while_a_blocking_node_waits_for_human() {
 #[test]
 fn replay_from_events_matches_snapshot() {
     let (_dir, mut k) = temp_kernel();
-    let mut snap = k
-        .start_run("prd-to-ship", ".", Default::default())
-        .unwrap();
+    let mut snap = k.start_run("prd-to-ship", ".", Default::default()).unwrap();
     snap = k.complete_node(&snap.run_id, "analyze", vec![]).unwrap();
     let run_id = snap.run_id.clone();
 
@@ -247,9 +259,7 @@ fn editing_sop_applies_to_running_run_immediately() {
     let (_dir, mut k) = temp_kernel();
     let mut vars = std::collections::BTreeMap::new();
     vars.insert("branch".to_string(), "feat/x".to_string());
-    let snap = k
-        .start_run("prd-to-ship", ".", vars)
-        .expect("start");
+    let snap = k.start_run("prd-to-ship", ".", vars).expect("start");
     assert_eq!(snap.current_node.as_deref(), Some("analyze"));
 
     let edited = r#"sop: prd-to-ship
@@ -277,29 +287,41 @@ nodes:
     assert_eq!(after.sop.title, "从需求到上线（改）");
     assert_eq!(after.nodes.len(), 2);
     assert_eq!(after.current_node.as_deref(), Some("analyze"));
-    let analyze = after.nodes.iter().find(|n| n.id == "analyze").expect("analyze");
+    let analyze = after
+        .nodes
+        .iter()
+        .find(|n| n.id == "analyze")
+        .expect("analyze");
     assert_eq!(analyze.title, "需求梳理");
-    assert_eq!(analyze.default_prompt.as_deref(), Some("/analysis 重新分析"));
+    assert_eq!(
+        analyze.default_prompt.as_deref(),
+        Some("/analysis 重新分析")
+    );
     assert_eq!(analyze.status, NodeStatus::Active);
 
     // 运行期变量不能被磁盘定义冲掉
     let run = k.run(&snap.run_id).expect("run");
-    assert_eq!(run.sop.vars.get("branch").map(String::as_str), Some("feat/x"));
+    assert_eq!(
+        run.sop.vars.get("branch").map(String::as_str),
+        Some("feat/x")
+    );
 
     // 改名后仍然只影响这一条运行，且运行里的 SOP 名同步
     k.paths()
-        .save_sop("prd-to-ship-v2", &edited.replace("sop: prd-to-ship", "sop: prd-to-ship-v2"))
+        .save_sop(
+            "prd-to-ship-v2",
+            &edited.replace("sop: prd-to-ship", "sop: prd-to-ship-v2"),
+        )
         .expect("save renamed");
-    k.reload_sop("prd-to-ship", "prd-to-ship-v2").expect("reload renamed");
+    k.reload_sop("prd-to-ship", "prd-to-ship-v2")
+        .expect("reload renamed");
     assert_eq!(k.run(&snap.run_id).unwrap().sop.sop, "prd-to-ship-v2");
 }
 
 #[test]
 fn context_contains_default_prompt_and_decision() {
     let (_dir, mut k) = temp_kernel();
-    let snap = k
-        .start_run("prd-to-ship", ".", Default::default())
-        .unwrap();
+    let snap = k.start_run("prd-to-ship", ".", Default::default()).unwrap();
     let ctx = k.context_md(&snap.run_id).unwrap();
     assert!(ctx.contains("/analysis 分析 docs/interview.md"));
     assert!(ctx.len() <= 1200);

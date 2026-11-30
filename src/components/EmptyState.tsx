@@ -1,3 +1,4 @@
+import { useMemo, useState } from "react";
 import type { KnownSession, SopMeta } from "../types";
 import { shortTime } from "../ui/format";
 
@@ -19,7 +20,19 @@ export function EmptyState(props: {
   onCreateTask: () => void;
   onCreateSop: () => void;
   onBindStart: () => void;
+  /** 运行态通过「+」进入时提供：放弃新建绑定，返回当前运行。 */
+  onCancel?: (() => void) | null;
 }) {
+  const [query, setQuery] = useState("");
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return props.sessions;
+    return props.sessions.filter((s) =>
+      `${s.title}\n${s.id}\n${s.repo}`.toLowerCase().includes(q),
+    );
+  }, [props.sessions, query]);
+
   return (
     <div className="empty">
       <div className="empty-title">开始一次运行</div>
@@ -42,11 +55,21 @@ export function EmptyState(props: {
 
       <div className="field efield">
         <label>任务</label>
+        {props.sessions.length > 5 && (
+          <input
+            className="input task-search"
+            placeholder="搜索会话标题 / ID / 仓库"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        )}
         {props.sessions.length === 0 ? (
           <div className="empty-hint">还没扫到会话；新建一个任务后会自动出现。</div>
+        ) : visible.length === 0 ? (
+          <div className="empty-hint">没有匹配「{query}」的会话。</div>
         ) : (
           <div className="task-list">
-            {props.sessions.map((s) => (
+            {visible.map((s) => (
               <button
                 key={s.id}
                 className={`task-row ${props.sessionId === s.id ? "is-on" : ""}`}
@@ -95,6 +118,11 @@ export function EmptyState(props: {
       >
         绑定并开始
       </button>
+      {props.onCancel && (
+        <button className="task-new" onClick={props.onCancel}>
+          返回当前运行
+        </button>
+      )}
     </div>
   );
 }

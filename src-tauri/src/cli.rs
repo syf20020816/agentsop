@@ -26,7 +26,10 @@ fn dispatch(args: &[String]) -> Result<i32> {
         }
         "json" => {
             let snap = call("GET", "/v1/snapshot", None)?;
-            println!("{}", serde_json::to_string_pretty(&snap).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&snap).unwrap_or_default()
+            );
             Ok(0)
         }
         "runs" => {
@@ -48,9 +51,12 @@ fn dispatch(args: &[String]) -> Result<i32> {
             Ok(0)
         }
         "start" => {
-            let sop = args
-                .get(1)
-                .ok_or_else(|| AppError::new("INVALID_ARGUMENT", "用法：agentsop start <sop> [--repo <路径>]"))?;
+            let sop = args.get(1).ok_or_else(|| {
+                AppError::new(
+                    "INVALID_ARGUMENT",
+                    "用法：agentsop start <sop> [--repo <路径>]",
+                )
+            })?;
             let mut repo = std::env::current_dir()
                 .map(|p| p.to_string_lossy().to_string())
                 .unwrap_or_else(|_| ".".into());
@@ -63,10 +69,10 @@ fn dispatch(args: &[String]) -> Result<i32> {
                         i += 2;
                     }
                     "--var" => {
-                        if let Some(kv) = args.get(i + 1) {
-                            if let Some((k, v)) = kv.split_once('=') {
-                                vars.insert(k.to_string(), Value::String(v.to_string()));
-                            }
+                        if let Some(kv) = args.get(i + 1)
+                            && let Some((k, v)) = kv.split_once('=')
+                        {
+                            vars.insert(k.to_string(), Value::String(v.to_string()));
                         }
                         i += 2;
                     }
@@ -88,7 +94,10 @@ fn dispatch(args: &[String]) -> Result<i32> {
         }
         "next" => {
             let snap = call("GET", "/v1/snapshot", None)?;
-            println!("{}", serde_json::to_string_pretty(&next_payload(&snap)?).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&next_payload(&snap)?).unwrap_or_default()
+            );
             Ok(0)
         }
         "context" => {
@@ -126,7 +135,10 @@ fn dispatch(args: &[String]) -> Result<i32> {
         }
         "decide" => {
             let action = args.get(1).ok_or_else(|| {
-                AppError::new("INVALID_ARGUMENT", "用法：agentsop decide <approve|reject|retry|allow-once|abort>")
+                AppError::new(
+                    "INVALID_ARGUMENT",
+                    "用法：agentsop decide <approve|reject|retry|allow-once|abort>",
+                )
             })?;
             let mut node_id = String::new();
             let mut note = String::new();
@@ -197,11 +209,16 @@ fn dispatch(args: &[String]) -> Result<i32> {
             let source = args.get(1).map(|s| s.as_str()).unwrap_or("generic");
             let mut raw = String::new();
             let _ = std::io::stdin().read_to_string(&mut raw);
-            let payload: Value = serde_json::from_str(if raw.trim().is_empty() { "{}" } else { &raw })
-                .unwrap_or_else(|_| json!({}));
+            let payload: Value =
+                serde_json::from_str(if raw.trim().is_empty() { "{}" } else { &raw })
+                    .unwrap_or_else(|_| json!({}));
             match call("POST", &format!("/v1/hooks/{}", source), Some(payload)) {
                 Ok(resp) => {
-                    println!("{}", serde_json::to_string(&resp).unwrap_or_else(|_| r#"{"continue":true}"#.into()));
+                    println!(
+                        "{}",
+                        serde_json::to_string(&resp)
+                            .unwrap_or_else(|_| r#"{"continue":true}"#.into())
+                    );
                 }
                 Err(err) => {
                     eprintln!("AgentSOP hook 降级放行：{}", err);
@@ -227,7 +244,9 @@ fn dispatch(args: &[String]) -> Result<i32> {
                     Ok(0)
                 }
                 "show" => {
-                    let name = args.get(2).ok_or_else(|| AppError::new("INVALID_ARGUMENT", "缺少 SOP 名称"))?;
+                    let name = args
+                        .get(2)
+                        .ok_or_else(|| AppError::new("INVALID_ARGUMENT", "缺少 SOP 名称"))?;
                     let out = call("GET", &format!("/v1/sops/{}", name), None)?;
                     println!("{}", out["yaml"].as_str().unwrap_or(""));
                     Ok(0)
@@ -238,7 +257,11 @@ fn dispatch(args: &[String]) -> Result<i32> {
                         .ok_or_else(|| AppError::new("INVALID_ARGUMENT", "缺少文件路径"))?;
                     let yaml = std::fs::read_to_string(file)?;
                     let out = call("POST", "/v1/sops/_/validate", Some(json!({ "yaml": yaml })))?;
-                    println!("SOP 合法：{} · {} 个节点", out["sop"].as_str().unwrap_or(""), out["nodes"]);
+                    println!(
+                        "SOP 合法：{} · {} 个节点",
+                        out["sop"].as_str().unwrap_or(""),
+                        out["nodes"]
+                    );
                     Ok(0)
                 }
                 "install" => {
@@ -255,7 +278,10 @@ fn dispatch(args: &[String]) -> Result<i32> {
                     println!("已安装 → {}", out["name"].as_str().unwrap_or(&sop.sop));
                     Ok(0)
                 }
-                other => Err(AppError::new("INVALID_ARGUMENT", format!("未知子命令 sop {}", other))),
+                other => Err(AppError::new(
+                    "INVALID_ARGUMENT",
+                    format!("未知子命令 sop {}", other),
+                )),
             }
         }
         "doctor" => doctor(),
@@ -403,7 +429,11 @@ fn doctor() -> Result<i32> {
     for agent in [AgentKind::Claude, AgentKind::Codex, AgentKind::Trae] {
         let path = agent.hooks_path();
         if !path.exists() {
-            println!("{} hooks：未配置（{} 不存在）", agent.label(), path.display());
+            println!(
+                "{} hooks：未配置（{} 不存在）",
+                agent.label(),
+                path.display()
+            );
         } else {
             let raw = std::fs::read_to_string(&path).unwrap_or_default();
             if raw.contains("agentsop") {
@@ -419,7 +449,11 @@ fn doctor() -> Result<i32> {
         println!(
             "{} MCP：{}",
             agent.label(),
-            if mcp_configured(agent) { "已配置" } else { "未配置" }
+            if mcp_configured(agent) {
+                "已配置"
+            } else {
+                "未配置"
+            }
         );
     }
 
@@ -527,7 +561,10 @@ fn parse_agents(args: &[String]) -> Result<Vec<AgentKind>> {
             other => {
                 return Err(AppError::new(
                     "INVALID_ARGUMENT",
-                    format!("未知 Agent「{}」，可选：claude-code / codex / trae / all", other),
+                    format!(
+                        "未知 Agent「{}」，可选：claude-code / codex / trae / all",
+                        other
+                    ),
                 ));
             }
         };
@@ -650,7 +687,10 @@ fn hooks_install(agents: &[AgentKind], dry_run: bool) -> Result<i32> {
 
         if dry_run {
             println!("[{}] {}（dry-run）", agent.label(), path.display());
-            println!("{}", serde_json::to_string_pretty(&settings).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&settings).unwrap_or_default()
+            );
             continue;
         }
         write_settings(&path, &settings)?;
@@ -726,7 +766,10 @@ fn ensure_codex_hooks_flag(dry_run: bool) -> Result<()> {
         let _ = std::fs::copy(&path, backup_path(&path));
     }
     std::fs::write(&path, out)?;
-    println!("  Codex hooks 特性：已写入 {}（codex_hooks = true）", path.display());
+    println!(
+        "  Codex hooks 特性：已写入 {}（codex_hooks = true）",
+        path.display()
+    );
     Ok(())
 }
 
@@ -735,7 +778,11 @@ fn hooks_uninstall(agents: &[AgentKind], dry_run: bool) -> Result<i32> {
     for agent in agents {
         let path = agent.hooks_path();
         if !path.exists() {
-            println!("{} hooks：{} 不存在，无需卸载", agent.label(), path.display());
+            println!(
+                "{} hooks：{} 不存在，无需卸载",
+                agent.label(),
+                path.display()
+            );
             continue;
         }
         let mut settings = load_settings(&path);
@@ -751,11 +798,19 @@ fn hooks_uninstall(agents: &[AgentKind], dry_run: bool) -> Result<i32> {
         }
         if dry_run {
             println!("[{}] {}（dry-run）", agent.label(), path.display());
-            println!("{}", serde_json::to_string_pretty(&settings).unwrap_or_default());
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&settings).unwrap_or_default()
+            );
             continue;
         }
         write_settings(&path, &settings)?;
-        println!("已移除 {} 条 {} hooks（{}）", removed, agent.label(), path.display());
+        println!(
+            "已移除 {} 条 {} hooks（{}）",
+            removed,
+            agent.label(),
+            path.display()
+        );
     }
     Ok(0)
 }
@@ -815,7 +870,11 @@ fn hooks_status(agents: &[AgentKind]) -> Result<i32> {
                 .unwrap_or(false);
             println!(
                 "  特性 codex_hooks：{}",
-                if flag { "已开启" } else { "未开启（需 [features] codex_hooks = true）" }
+                if flag {
+                    "已开启"
+                } else {
+                    "未开启（需 [features] codex_hooks = true）"
+                }
             );
             if !flag {
                 all_ok = false;
@@ -834,12 +893,12 @@ fn mcp_bin() -> Result<std::path::PathBuf> {
             return Ok(path);
         }
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            let candidate = dir.join("agentsop-mcp");
-            if candidate.exists() {
-                return Ok(candidate);
-            }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        let candidate = dir.join("agentsop-mcp");
+        if candidate.exists() {
+            return Ok(candidate);
         }
     }
     if let Ok(paths) = std::env::var("PATH") {
@@ -867,7 +926,12 @@ fn claude_mcp_path() -> std::path::PathBuf {
     dirs_home().join(".claude.json")
 }
 
-fn install_json_mcp(path: &std::path::Path, bin: &std::path::Path, label: &str, dry_run: bool) -> Result<()> {
+fn install_json_mcp(
+    path: &std::path::Path,
+    bin: &std::path::Path,
+    label: &str,
+    dry_run: bool,
+) -> Result<()> {
     let mut settings = load_settings(path);
     let root = settings.as_object_mut().expect("settings object");
     let servers = root.entry("mcpServers").or_insert_with(|| json!({}));
@@ -881,7 +945,10 @@ fn install_json_mcp(path: &std::path::Path, bin: &std::path::Path, label: &str, 
     );
     if dry_run {
         println!("[{}] {}（dry-run）", label, path.display());
-        println!("{}", serde_json::to_string_pretty(&settings).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&settings).unwrap_or_default()
+        );
         return Ok(());
     }
     write_settings(path, &settings)?;
@@ -898,16 +965,17 @@ fn install_codex_mcp(bin: &std::path::Path, dry_run: bool) -> Result<()> {
         return Ok(());
     }
     if dry_run {
-        println!("[Codex] 将执行：codex mcp add agentsop -- {}", bin.display());
+        println!(
+            "[Codex] 将执行：codex mcp add agentsop -- {}",
+            bin.display()
+        );
         return Ok(());
     }
     let output = std::process::Command::new("codex")
         .args(["mcp", "add", "agentsop", "--"])
         .arg(bin)
         .output()
-        .map_err(|err| {
-            AppError::new("MCP_INSTALL_FAILED", format!("无法执行 codex：{}", err))
-        })?;
+        .map_err(|err| AppError::new("MCP_INSTALL_FAILED", format!("无法执行 codex：{}", err)))?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
         let message = stderr
@@ -916,7 +984,10 @@ fn install_codex_mcp(bin: &std::path::Path, dry_run: bool) -> Result<()> {
             .unwrap_or("codex mcp add 失败");
         return Err(AppError::new("MCP_INSTALL_FAILED", message.to_string()));
     }
-    println!("已写入 Codex MCP → {}（[mcp_servers.agentsop]）", config.display());
+    println!(
+        "已写入 Codex MCP → {}（[mcp_servers.agentsop]）",
+        config.display()
+    );
     Ok(())
 }
 
@@ -937,7 +1008,10 @@ fn remove_json_mcp(path: &std::path::Path, label: &str, dry_run: bool) -> Result
     }
     if dry_run {
         println!("[{}] {}（dry-run）", label, path.display());
-        println!("{}", serde_json::to_string_pretty(&settings).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&settings).unwrap_or_default()
+        );
         return Ok(());
     }
     write_settings(path, &settings)?;
@@ -955,7 +1029,9 @@ fn mcp_install(agents: &[AgentKind], dry_run: bool) -> Result<i32> {
         match agent {
             AgentKind::Codex => install_codex_mcp(&bin, dry_run)?,
             AgentKind::Trae => install_json_mcp(&trae_mcp_path(), &bin, "TRAE", dry_run)?,
-            AgentKind::Claude => install_json_mcp(&claude_mcp_path(), &bin, "Claude Code", dry_run)?,
+            AgentKind::Claude => {
+                install_json_mcp(&claude_mcp_path(), &bin, "Claude Code", dry_run)?
+            }
         }
     }
     Ok(0)
@@ -1041,7 +1117,6 @@ fn mcp_status(agents: &[AgentKind]) -> Result<i32> {
     Ok(if all_ok { 0 } else { 2 })
 }
 
-
 fn health(port: u16) -> Result<Value> {
     let token = Paths::default_handle()
         .token()
@@ -1050,9 +1125,8 @@ fn health(port: u16) -> Result<Value> {
 }
 
 fn call(method: &str, path: &str, body: Option<Value>) -> Result<Value> {
-    let port = active_port().ok_or_else(|| {
-        AppError::new("APP_NOT_RUNNING", "AgentSOP 未运行：先打开应用或按 ⌥⌘S")
-    })?;
+    let port = active_port()
+        .ok_or_else(|| AppError::new("APP_NOT_RUNNING", "AgentSOP 未运行：先打开应用或按 ⌥⌘S"))?;
     let token = Paths::default_handle().token().unwrap_or_default();
     request(port, &token, method, path, body)
 }
@@ -1086,7 +1160,7 @@ fn request(port: u16, token: &str, method: &str, path: &str, body: Option<Value>
         method,
         path,
         token,
-        payload.as_bytes().len()
+        payload.len()
     )
     .into_bytes();
     req.extend_from_slice(payload.as_bytes());
@@ -1110,7 +1184,10 @@ fn request(port: u16, token: &str, method: &str, path: &str, body: Option<Value>
     if status_code >= 400 {
         let message = value["message"].as_str().unwrap_or("请求失败");
         let code = value["code"].as_str().unwrap_or("HTTP_ERROR");
-        return Err(AppError::new("HTTP_ERROR", format!("{} ({})", message, code)));
+        return Err(AppError::new(
+            "HTTP_ERROR",
+            format!("{} ({})", message, code),
+        ));
     }
     Ok(value)
 }

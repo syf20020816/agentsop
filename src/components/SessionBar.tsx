@@ -19,10 +19,10 @@ export function SessionBar(props: {
           disabled={props.options.length === 0}
           title={
             props.locked
-              ? "已开始推进：此时改绑按人工强制换绑处理，会写入 run 事件"
+              ? "已开始推进：切换会话会开新运行或切回已有运行，原进度保留"
               : "把这个 SOP 绑定到某个任务；开始推进后 hook 自动接入"
           }
-          onChange={(e) => props.onChange(e.target.value, props.locked)}
+          onChange={(e) => props.onChange(e.target.value, false)}
         >
           <option value="">未绑定</option>
           {props.options.map((s) => (
@@ -31,7 +31,7 @@ export function SessionBar(props: {
             </option>
           ))}
         </select>
-        <button className="sb-plus" title="让 Agent 新建一个任务，新任务接入后自动绑定" onClick={props.onNew}>
+        <button className="sb-plus" title="新建一次绑定：回到初始绑定界面选会话和 SOP" onClick={props.onNew}>
           +
         </button>
       </div>

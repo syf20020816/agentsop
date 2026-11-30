@@ -41,6 +41,8 @@ export default function App() {
   const [pop, setPop] = useState<"none" | "runs" | "more">("none");
   const [toast, setToast] = useState<string | null>(null);
   const [pinned, setPinned] = useState(true);
+  // 「+」进入的绑定视图：有运行时也显示初始绑定界面，绑定完成后回到运行态。
+  const [bindingMode, setBindingMode] = useState(false);
 
   const [bindAgent, setBindAgent] = useState("codex");
   const [bindSessionId, setBindSessionId] = useState("");
@@ -99,11 +101,12 @@ export default function App() {
     refreshBootstrap().catch((err) => say(String(err)));
     const un = listen<Snapshot>("agentsop://snapshot", (event) => {
       const next = event.payload;
-      setSnap(next);
       setRuns((prev) => {
         const rest = prev.filter((r) => r.run_id !== next.run_id);
         return [next, ...rest];
       });
+      // 多运行并存：只刷新面板正在看的运行，其他运行的事件只进列表。
+      setSnap((prev) => (prev && prev.run_id !== next.run_id ? prev : next));
       setSelected((prev) => prev ?? next.current_node ?? null);
     });
     return () => {
@@ -111,9 +114,9 @@ export default function App() {
     };
   }, [refreshBootstrap, say]);
 
-  // 空态（没有运行）时轮询该 Agent 的会话：新建的任务没有运行可挂，只能靠轮询发现。
+  // 绑定视图（空态或「+」进入）时轮询该 Agent 的会话：新建的任务没有运行可挂，只能靠轮询发现。
   useEffect(() => {
-    if (snap) return;
+    if (snap && !bindingMode) return;
     let alive = true;
     const pull = async () => {
       try {
@@ -129,7 +132,7 @@ export default function App() {
       alive = false;
       window.clearInterval(timer);
     };
-  }, [snap, bindAgent]);
+  }, [snap, bindingMode, bindAgent]);
 
   const current = useMemo(() => {
     if (!snap) return null;
@@ -206,6 +209,38 @@ export default function App() {
     }
   }, [snap, shown, say]);
 
+  // 乱序推进：把运行切到未开始的节点直接做，原当前节点回到 pending（证据保留）。
+  const jumpNode = useCallback(async () => {
+    if (!snap || !shown) return;
+    try {
+      const next = await invoke<Snapshot>("jump_node", {
+        runId: snap.run_id,
+        nodeId: shown.id,
+      });
+      setSnap(next);
+      setSelected(shown.id);
+      say(`已切到「${shown.title}」，完成后继续后续节点`);
+    } catch (err) {
+      say(String(err));
+    }
+  }, [snap, shown, say]);
+
+  // 重启已完成的节点：重新打开后 current 跳到它，改完通过再继续后续流程。
+  const restartNode = useCallback(async () => {
+    if (!snap || !shown) return;
+    try {
+      const next = await invoke<Snapshot>("restart_node", {
+        runId: snap.run_id,
+        nodeId: shown.id,
+      });
+      setSnap(next);
+      setSelected(shown.id);
+      say("已重启此节点，完成后停在下一个未完成的节点");
+    } catch (err) {
+      say(String(err));
+    }
+  }, [snap, shown, say]);
+
   const startRun = useCallback(
     async (sop: string) => {
       try {
@@ -233,9 +268,80 @@ export default function App() {
     void invoke("focus_panel").catch(() => {});
   }, []);
 
+  const loadRun = useCallback(
+    async (runId: string) => {
+      try {
+        const next = await invoke<Snapshot | null>("snapshot", { runId });
+        if (next) {
+          setSnap(next);
+          setSelected(next.current_node ?? null);
+        }
+        setPop("none");
+      } catch (err) {
+        say(String(err));
+      }
+    },
+    [say],
+  );
+
+  // 目标会话已经绑定在另一个运行上：直接切到那个运行看进度，而不是把会话重绑到当前运行。
+  // bound_session 是权威归属；历史改绑可能在多个 run 的 sessions 里留下同一会话，先按精确绑定找。
+  const findRunBySession = useCallback(
+    (sessionId: string) =>
+      runs.find((r) => r.bound_session === sessionId) ??
+      runs.find((r) => r.sessions.some((s) => s.id === sessionId)) ??
+      null,
+    [runs],
+  );
+
   const bindSession = useCallback(
     async (sessionId: string, force = false) => {
       if (!snap) return;
+      // 空选择 = 解除绑定。
+      if (!sessionId) {
+        try {
+          const next = await invoke<Snapshot>("bind_session", {
+            runId: snap.run_id,
+            sessionId: "",
+            force: false,
+          });
+          setSnap(next);
+          setRuns((prev) => [next, ...prev.filter((r) => r.run_id !== next.run_id)]);
+          say("已解除绑定");
+        } catch (err) {
+          say(String(err));
+        }
+        return;
+      }
+      // 会话已属于某个运行：直接切过去显示那份进度，绝不重绑当前运行。
+      const owner = findRunBySession(sessionId);
+      if (owner && owner.run_id !== snap.run_id) {
+        await loadRun(owner.run_id);
+        say(`已切回「${owner.sop.title}」的运行，进度都在`);
+        return;
+      }
+      if (owner) return;
+      // 已开始推进的运行遇到新会话：切换 = 以同一 SOP 为它开一次新运行（状态重置）。
+      // 原运行的进度和绑定原样保留，切回原会话即恢复。
+      if (snap.session_locked && !force) {
+        try {
+          const next = await invoke<Snapshot>("start_run", {
+            sop: snap.sop.name,
+            repo: snap.repo || "~",
+            vars: {},
+            agent: snap.agent ?? null,
+            sessionId,
+          });
+          setSnap(next);
+          setRuns((prev) => [next, ...prev.filter((r) => r.run_id !== next.run_id)]);
+          setSelected(next.current_node ?? null);
+          say("已为这个会话开新运行，SOP 从头开始；原运行进度保留");
+        } catch (err) {
+          say(String(err));
+        }
+        return;
+      }
+      // 未开始推进，或「改绑到正在活动的会话」：绑定/强制改绑当前运行。
       try {
         const next = await invoke<Snapshot>("bind_session", {
           runId: snap.run_id,
@@ -244,39 +350,29 @@ export default function App() {
         });
         setSnap(next);
         setRuns((prev) => [next, ...prev.filter((r) => r.run_id !== next.run_id)]);
-        say(sessionId ? (force ? "已改绑到正在活动的会话" : "已绑定这个会话") : "已解除绑定");
+        say(force ? "已改绑到正在活动的会话" : "已绑定这个会话");
       } catch (err) {
         say(String(err));
       }
     },
-    [snap, say],
+    [snap, findRunBySession, loadRun, say],
   );
 
-  const newSession = useCallback(async () => {
-    if (!snap) return;
-    try {
-      const next = await invoke<Snapshot>("new_session", { runId: snap.run_id });
-      const sameRun = next.run_id === snap.run_id;
-      setSnap(next);
-      setRuns((prev) => [next, ...prev.filter((r) => r.run_id !== next.run_id)]);
-      if (!sameRun) setSelected(next.current_node ?? null);
-      say(
-        sameRun
-          ? "已唤起 Agent，请在它里面新建任务，回来后在下拉里选中它"
-          : "已新建运行，新任务发第一条消息后自动绑定",
-      );
-    } catch (err) {
-      say(String(err));
-    }
-  }, [snap, say]);
-
   // 空态：「绑定并开始」= 用选中的 Agent + 任务直接创建一次已绑定的运行。
+  // 会话已经属于某个运行时（比如刚从「+」回来），切换到那个运行而不是重复建一个。
   const bindAndStart = useCallback(async () => {
     const session = agentSessions.find((s) => s.id === bindSessionId);
     const sop = bindSop || sops[0]?.name;
     if (!session) return;
     if (!sop) {
       say("先创建一个 SOP");
+      return;
+    }
+    const owner = findRunBySession(session.id);
+    if (owner) {
+      setBindingMode(false);
+      await loadRun(owner.run_id);
+      say(`「${session.title || session.id.slice(0, 8)}」已有运行「${owner.sop.title}」，已切换过去`);
       return;
     }
     try {
@@ -290,12 +386,13 @@ export default function App() {
       setSnap(next);
       setRuns((prev) => [next, ...prev.filter((r) => r.run_id !== next.run_id)]);
       setSelected(next.current_node ?? null);
+      setBindingMode(false);
       // 绑定只准备运行，不自动执行：由用户上下选节点、空格填入、Enter 执行。
       say(`已绑定「${session.title || session.id.slice(0, 8)}」，空格填入第一个节点`);
     } catch (err) {
       say(String(err));
     }
-  }, [agentSessions, bindSessionId, bindSop, sops, bindAgent, say]);
+  }, [agentSessions, bindSessionId, bindSop, sops, bindAgent, findRunBySession, loadRun, say]);
 
   const createTask = useCallback(async () => {
     try {
@@ -307,17 +404,20 @@ export default function App() {
   }, [bindAgent, say]);
 
   // 会话候选 = 全局登记过的会话（跨运行），保证还没开始时也能挑一个绑定。
+  // 按最近更新时间排序，最新的在上面。
   const sessionOptions = useMemo(() => {
-    const map = new Map<string, { id: string; title: string; agent: string }>();
+    const map = new Map<string, { id: string; title: string; agent: string; updated_at: string }>();
     for (const s of snap?.known_sessions ?? []) {
-      map.set(s.id, { id: s.id, title: s.title, agent: s.agent });
+      map.set(s.id, { id: s.id, title: s.title, agent: s.agent, updated_at: s.updated_at });
     }
     for (const s of snap?.sessions ?? []) {
-      if (!map.has(s.id)) map.set(s.id, { id: s.id, title: s.title ?? "", agent: s.agent ?? "" });
+      if (!map.has(s.id))
+        map.set(s.id, { id: s.id, title: s.title ?? "", agent: s.agent ?? "", updated_at: "" });
     }
     const bound = snap?.bound_session;
-    if (bound && !map.has(bound)) map.set(bound, { id: bound, title: "", agent: "" });
-    return [...map.values()];
+    if (bound && !map.has(bound))
+      map.set(bound, { id: bound, title: "", agent: "", updated_at: "" });
+    return [...map.values()].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
   }, [snap]);
 
   // 新建 SOP：先在编辑器里填，保存时才落盘。
@@ -390,22 +490,6 @@ export default function App() {
       say(String(err));
     }
   }, [sopDoc, sopName, sops, refreshBootstrap, say]);
-
-  const loadRun = useCallback(
-    async (runId: string) => {
-      try {
-        const next = await invoke<Snapshot | null>("snapshot", { runId });
-        if (next) {
-          setSnap(next);
-          setSelected(next.current_node ?? null);
-        }
-        setPop("none");
-      } catch (err) {
-        say(String(err));
-      }
-    },
-    [say],
-  );
 
   const copyPrompt = useCallback(
     (text: string) => {
@@ -503,6 +587,7 @@ export default function App() {
       if (e.key === "Escape") {
         if (overlay !== "none") setOverlay("none");
         else if (pop !== "none") setPop("none");
+        else if (bindingMode && snap) setBindingMode(false);
         return;
       }
       if (typing) return;
@@ -565,6 +650,7 @@ export default function App() {
     decide,
     overlay,
     pop,
+    bindingMode,
     shortcuts,
     openEditor,
     fillPrompt,
@@ -591,17 +677,18 @@ export default function App() {
     return <div className="app" />;
   }
 
-  if (!snap) {
+  if (!snap || bindingMode) {
+    const hasRun = !!snap;
     return (
       <div className="app" onMouseDownCapture={claimPanelFocus}>
         <Titlebar
-          runLabel="未选择 SOP"
-          pending={0}
+          runLabel={hasRun ? snap.sop.title : "未选择 SOP"}
+          pending={hasRun ? pendingCount : 0}
           pinned={pinned}
           onPin={() => setPinned((v) => !v)}
           onReload={() => void reloadAll()}
           onPop={() => setPop(pop === "more" ? "none" : "more")}
-          onRuns={null}
+          onRuns={hasRun ? () => setPop(pop === "runs" ? "none" : "runs") : null}
         />
         <EmptyState
           agent={bindAgent}
@@ -618,6 +705,7 @@ export default function App() {
           onCreateTask={() => void createTask()}
           onCreateSop={openNewSop}
           onBindStart={() => void bindAndStart()}
+          onCancel={hasRun ? () => setBindingMode(false) : null}
         />
         <Statusbar hints={<span>⌥⌘S 呼出 / 收起</span>} connected={false} />
         {pop === "more" && (
@@ -660,7 +748,7 @@ export default function App() {
         activeSession={snap.active_session}
         activeTitle={sessionOptions.find((s) => s.id === snap.active_session)?.title}
         onChange={(sessionId, force) => void bindSession(sessionId, force)}
-        onNew={() => void newSession()}
+        onNew={() => setBindingMode(true)}
       />
 
       <NodeRail nodes={snap.nodes} shownId={shown?.id} onSelect={setSelected} />
@@ -680,6 +768,8 @@ export default function App() {
         onModify={() => void openSideContext()}
         onReject={() => setOverlay("reject")}
         onComplete={completeManually}
+        onRestart={() => void restartNode()}
+        onJump={() => void jumpNode()}
       />
 
       <Statusbar

@@ -39,7 +39,7 @@
       "icons/logo_64x64.png",
       "icons/logo_128x128.png",
       "icons/logo_256x256.png",
-      "icons/icon.ico"
+      "icons/logo.ico"
     ],
     "macOS": {
       "minimumSystemVersion": "11.0",

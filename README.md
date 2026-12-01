@@ -22,7 +22,10 @@ SOP 管阶段，Skill 管怎么做。
 - 180px 无边框悬浮控制条（180×560），`⌥⌘S` 随时呼出，始终置顶
 - 节点状态机：`pending` / `ready` / `active` / `waiting_human` / `done` / `blocked` / `skipped` / `stale`
 - 事件溯源：每次推进写入 `events.jsonl`，启动读 `snapshot.json` 恢复，状态可审计
-- 会话绑定：Codex / Claude 桌面版会话下拉，没开始推进前可改绑，开始后锁定
+- 会话绑定：Codex / Claude 会话下拉，自动扫描会话（含搜索、按更新时间排序，过滤 Guardian review 等辅助线程）；「+」回到初始绑定界面，「−」解除绑定（进度保留）
+- 多运行并存：会话与运行一一对应——切到已绑定的会话直接回到那个运行的进度；切到新会话以同一 SOP 开一次新运行（状态重置）；`bound_session` 是权威归属，hook 只驱动当前绑定的会话
+- 灵活推进：已完成的节点可「重启」（再次通过后停在下一个未完成节点，已完成的后续节点不重跑）；未开始的节点可「切到此节点」乱序开工（原当前节点回到 pending，证据保留）
+- 提前产出：UserPromptSubmit hook 对 prompt 做轻量意图匹配（节点标题领域词 / 产物文件名），人在会话里提前做了后面的节点时面板显示「提前产出」痕迹，流程走到时自动并入产物；不落 prompt 全文
 - 绑定后**不自动执行**：`J`/`K` 选节点，`空格` 填入 Prompt，`Enter` 在 Agent 里发送
 - 人工决策：通过 / 修改（开 Codex 侧会话）/ 打回（备注 ≥ 8 字）/ 重试 / 允许一次 / 中断
 - SOP 编辑器：节点增删、类型、Agent、默认 Prompt、完成条件、产物、是否需人工确认
@@ -83,8 +86,8 @@ agentsop decide approve|reject|retry|allow-once|abort --note "…"
 agentsop pause | resume | abort
 agentsop sop list|show|validate|install
 agentsop hook <source>         # 供 hook 调用，stdin 传 JSON（fail-open）
-agentsop hooks install|uninstall|status [claude-code|codex]
-agentsop mcp install|uninstall|status [claude-code|codex]
+agentsop hooks install|uninstall|status [claude-code|codex|trae]
+agentsop mcp install|uninstall|status [claude-code|codex|trae]
 agentsop doctor
 ```
 
@@ -96,9 +99,13 @@ agentsop mcp install claude-code
 
 agentsop hooks install codex         # 写 ~/.codex/hooks.json，并在 config.toml 打开 codex_hooks
 agentsop mcp install codex           # codex mcp add agentsop -- <路径>/agentsop-mcp
+
+agentsop hooks install trae          # 写 ~/.trae-cn/hooks.json
 ```
 
-MCP 工具：`sop_status`、`sop_context`、`sop_next`、`sop_list_nodes`、`sop_complete_node`、`sop_request_decision`、`sop_list_runs`；资源：`agentsop://run/<id>/context`、`agentsop://run/<id>/snapshot`、`agentsop://sop/<name>`。
+MCP 工具：`sop_status`、`sop_context`、`sop_next`、`sop_list_nodes`、`sop_complete_node`、`sop_jump_node`（乱序推进：切到未开始的节点直接做）、`sop_request_decision`、`sop_list_runs`；资源：`agentsop://run/<id>/context`、`agentsop://run/<id>/snapshot`、`agentsop://sop/<name>`。
+
+节点级 HTTP 端点（面板 / CLI / MCP 共用内核）：`POST /v1/nodes/{id}/complete`、`POST /v1/nodes/{id}/jump`、`POST /v1/nodes/{id}/restart`。
 
 ## 数据与安全
 
@@ -142,6 +149,6 @@ pnpm build
 
 ## 状态
 
-已跑通：菜单栏面板、状态机与事件溯源、会话绑定、SOP 编辑与热更新、空格/Enter 交互、Claude Code Hooks、MCP server、本地 HTTP API。
+已跑通：菜单栏面板、状态机与事件溯源、多会话绑定与切换（多运行并存、重启、乱序推进、提前产出）、SOP 编辑与热更新、空格/Enter 交互、Claude Code / Codex Hooks、MCP server、本地 HTTP API。
 
-下一步：`/side` 独立上下文窗口；用户直接在 Agent 里执行时自动感知节点状态；picop 导出的 Skill 与默认 Prompt 打通。
+下一步：`/side` 独立上下文窗口；picop 导出的 Skill 与默认 Prompt 打通；SOP 依赖可视化与节点级权限细化。

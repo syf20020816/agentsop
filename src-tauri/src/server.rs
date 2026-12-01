@@ -1,8 +1,6 @@
 //! 本地 HTTP 端点：只监听 127.0.0.1，所有请求需携带 token。
 
-use agentsop_core::{
-    AppError, DecisionAction, Evidence, Kernel, Snapshot,
-};
+use agentsop_core::{AppError, DecisionAction, Evidence, Kernel, Snapshot};
 use axum::{
     Json, Router,
     extract::{Path, Request, State},
@@ -14,8 +12,8 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::{Arc, Mutex};
-use tokio::sync::broadcast;
 use tokio::net::TcpListener;
+use tokio::sync::broadcast;
 
 pub type KernelRef = Arc<Mutex<Kernel>>;
 
@@ -76,6 +74,8 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/runs/{id}/session", post(bind_session))
         .route("/v1/context", get(context))
         .route("/v1/nodes/{id}/complete", post(complete_node))
+        .route("/v1/nodes/{id}/jump", post(jump_node))
+        .route("/v1/nodes/{id}/restart", post(restart_node))
         .route("/v1/decisions", post(decisions))
         .route("/v1/decisions/request", post(request_decision))
         .route("/v1/hooks", post(hook_generic))
@@ -87,11 +87,7 @@ pub fn router(state: AppState) -> Router {
         .layer(middleware::from_fn_with_state(token, require_token))
 }
 
-async fn require_token(
-    State(token): State<Arc<String>>,
-    req: Request,
-    next: Next,
-) -> Response {
+async fn require_token(State(token): State<Arc<String>>, req: Request, next: Next) -> Response {
     let header = req
         .headers()
         .get("authorization")
@@ -99,7 +95,11 @@ async fn require_token(
         .unwrap_or("");
     let provided = header
         .strip_prefix("Bearer ")
-        .or_else(|| req.headers().get("x-agentsop-token").and_then(|v| v.to_str().ok()))
+        .or_else(|| {
+            req.headers()
+                .get("x-agentsop-token")
+                .and_then(|v| v.to_str().ok())
+        })
         .unwrap_or("");
     if !constant_time_eq(provided.as_bytes(), token.as_bytes()) {
         return ApiError(AppError::new("UNAUTHORIZED", "缺少或错误的 token")).into_response();
@@ -165,7 +165,10 @@ struct CreateRunBody {
     session_id: Option<String>,
 }
 
-async fn create_run(State(st): State<AppState>, Json(body): Json<CreateRunBody>) -> ApiResult<Json<Snapshot>> {
+async fn create_run(
+    State(st): State<AppState>,
+    Json(body): Json<CreateRunBody>,
+) -> ApiResult<Json<Snapshot>> {
     let repo = body.repo.unwrap_or_else(|| {
         std::env::current_dir()
             .map(|p| p.to_string_lossy().to_string())
@@ -216,7 +219,7 @@ async fn bind_session(
         .kernel
         .lock()
         .expect("kernel lock")
-        .bind_session(&id, &body.session_id)?;
+        .bind_session(&id, &body.session_id, false)?;
     st.emit(&snap);
     Ok(Json(snap))
 }
@@ -229,6 +232,12 @@ async fn context(
     let snap = resolve_snapshot(&kernel, q.run_id.as_deref())?;
     let markdown = kernel.context_md(&snap.run_id)?;
     Ok(Json(json!({ "run_id": snap.run_id, "markdown": markdown })))
+}
+
+#[derive(Deserialize)]
+struct RunBody {
+    #[serde(default)]
+    run_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -275,6 +284,34 @@ async fn complete_node(
     Ok(Json(snap))
 }
 
+/// 乱序推进：把运行切到未开始的节点直接做。
+async fn jump_node(
+    State(st): State<AppState>,
+    Path(node_id): Path<String>,
+    Json(body): Json<RunBody>,
+) -> ApiResult<Json<Snapshot>> {
+    let mut kernel = st.kernel.lock().expect("kernel lock");
+    let run_id = resolve_run_id(&kernel, body.run_id.as_deref())?;
+    let snap = kernel.jump_node(&run_id, &node_id)?;
+    drop(kernel);
+    st.emit(&snap);
+    Ok(Json(snap))
+}
+
+/// 重启已完成节点。
+async fn restart_node(
+    State(st): State<AppState>,
+    Path(node_id): Path<String>,
+    Json(body): Json<RunBody>,
+) -> ApiResult<Json<Snapshot>> {
+    let mut kernel = st.kernel.lock().expect("kernel lock");
+    let run_id = resolve_run_id(&kernel, body.run_id.as_deref())?;
+    let snap = kernel.restart_node(&run_id, &node_id)?;
+    drop(kernel);
+    st.emit(&snap);
+    Ok(Json(snap))
+}
+
 #[derive(Deserialize)]
 struct DecisionBody {
     #[serde(default)]
@@ -285,7 +322,10 @@ struct DecisionBody {
     note: String,
 }
 
-async fn decisions(State(st): State<AppState>, Json(body): Json<DecisionBody>) -> ApiResult<Json<Snapshot>> {
+async fn decisions(
+    State(st): State<AppState>,
+    Json(body): Json<DecisionBody>,
+) -> ApiResult<Json<Snapshot>> {
     let mut kernel = st.kernel.lock().expect("kernel lock");
     let run_id = resolve_run_id(&kernel, body.run_id.as_deref())?;
     let snap = kernel.decide(&run_id, &body.node_id, body.action, &body.note)?;
@@ -334,7 +374,10 @@ async fn hook_source(
     run_hook(&st, payload)
 }
 
-async fn hook_generic(State(st): State<AppState>, Json(payload): Json<Value>) -> ApiResult<Json<Value>> {
+async fn hook_generic(
+    State(st): State<AppState>,
+    Json(payload): Json<Value>,
+) -> ApiResult<Json<Value>> {
     run_hook(&st, payload)
 }
 
@@ -427,7 +470,10 @@ fn resolve_snapshot(kernel: &Kernel, explicit: Option<&str>) -> Result<Snapshot,
 pub async fn serve(state: AppState, kernel_ref: KernelRef) -> Result<u16, AppError> {
     let preferred = {
         let kernel = kernel_ref.lock().expect("kernel lock");
-        kernel.paths().port().unwrap_or(agentsop_core::store::DEFAULT_PORT)
+        kernel
+            .paths()
+            .port()
+            .unwrap_or(agentsop_core::store::DEFAULT_PORT)
     };
     let app = router(state);
     for offset in 0..agentsop_core::store::PORT_RANGE {
@@ -439,9 +485,9 @@ pub async fn serve(state: AppState, kernel_ref: KernelRef) -> Result<u16, AppErr
                     let kernel = kernel_ref.lock().expect("kernel lock");
                     let _ = kernel.paths().set_port(port);
                 }
-                axum::serve(listener, app).await.map_err(|e| {
-                    AppError::new("SERVER_ERROR", format!("HTTP 服务退出：{}", e))
-                })?;
+                axum::serve(listener, app)
+                    .await
+                    .map_err(|e| AppError::new("SERVER_ERROR", format!("HTTP 服务退出：{}", e)))?;
                 return Ok(port);
             }
             Err(_) => continue,

@@ -90,8 +90,8 @@ button {
 
 .sessionbar {
   display: flex;
-  align-items: center;
-  gap: 5px;
+  flex-direction: column;
+  align-items: stretch;
   flex: none;
   padding: 3px 7px 3px 9px;
   border-bottom: 0.5px solid var(--as-line);
@@ -137,6 +137,40 @@ button {
 .sb-plus:hover {
   background: var(--as-hover);
   color: var(--as-text-1);
+}
+
+/* 解绑按钮：与「+」同形，红色 hover 提示是破坏性动作。 */
+.sb-minus:hover {
+  background: var(--as-hover);
+  color: var(--as-danger, #e5484d);
+}
+
+/* 会话条内层行：改绑提示整行折到下面，不挤这一行。 */
+.sb-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+}
+
+.sb-rebind {
+  flex: 1;
+  width: 100%;
+  margin-top: 4px;
+  padding: 3px 7px;
+  font-size: 10px;
+  text-align: left;
+  color: var(--as-warn, #b7791f);
+  background: rgba(234, 178, 68, 0.12);
+  border: 0.5px solid rgba(234, 178, 68, 0.4);
+  border-radius: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sb-rebind:hover {
+  background: rgba(234, 178, 68, 0.22);
 }
 
 .tb-row {
@@ -249,11 +283,15 @@ button {
 /* ---------------------------------------------------------------- rail */
 
 .rail {
-  flex: none;
+  /* 节点多时占满剩余空间内部滚动，把详情/决策区固定在底部。 */
+  flex: 1;
+  min-height: 0;
   padding: 4px 6px;
   border-bottom: 0.5px solid var(--as-line);
   overflow-y: auto;
-  scrollbar-width: none;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--as-line) transparent;
 }
 
 .rail-row {
@@ -389,7 +427,8 @@ button {
 /* ---------------------------------------------------------------- detail */
 
 .detail {
-  flex: 1;
+  /* 不主动撑高，空间不够时收缩并内部滚动；剩余空间都让给节点轨道。 */
+  flex: 0 1 auto;
   min-height: 0;
   padding: 8px 10px;
   overflow-y: auto;
@@ -855,6 +894,16 @@ button {
   background: var(--as-accent);
 }
 
+/* 读取失败的 SOP：灰显，悬停可看报错原因。 */
+.pop-item.is-broken {
+  color: var(--as-text-3);
+  cursor: default;
+}
+
+.pop-item.is-broken .dot {
+  background: var(--as-danger, #c0504d);
+}
+
 /* empty */
 
 .empty {
@@ -950,6 +999,10 @@ button {
   padding: 5px 6px;
   border: 0.5px dashed var(--as-line);
   border-radius: 5px;
+}
+
+.task-search {
+  margin-bottom: 4px;
 }
 
 .task-list {
@@ -1061,11 +1114,17 @@ button {
   right: 0;
   top: calc(100% + 3px);
   z-index: 30;
+  /* skill 可能装了几十个：列表滚动展示，不再截断。 */
+  max-height: 148px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
   padding: 3px;
   border: 0.5px solid var(--as-line);
   border-radius: 6px;
   background: var(--as-overlay);
   box-shadow: var(--as-shadow);
+  scrollbar-width: thin;
 }
 
 .slash-item {
@@ -1118,6 +1177,60 @@ button {
 
 .sc-row .kbd {
   font-size: 9px;
+}
+
+/* 全局快捷键设置：可点击的绑定行、录制态、保存按钮 */
+
+.sc-row.sc-config .kbd {
+  min-width: 34px;
+  text-align: center;
+}
+
+.kbd.is-recording {
+  color: var(--as-accent, #7aa2f7);
+  border-color: var(--as-accent, #7aa2f7);
+  animation: sc-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes sc-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.sc-edit,
+.sc-save {
+  flex: 1;
+  text-align: left;
+  padding: 3px 6px;
+  margin-left: 8px;
+  border-radius: 5px;
+  border: none;
+  background: transparent;
+  color: var(--as-text-2);
+  font-size: 9.5px;
+  cursor: pointer;
+}
+
+.sc-edit:hover {
+  background: var(--as-card);
+  color: var(--as-text);
+}
+
+.sc-save {
+  background: var(--as-accent, #7aa2f7);
+  color: #10131c;
+  text-align: center;
+  font-weight: 600;
+}
+
+.sc-save:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.hint.is-error {
+  color: var(--as-danger, #f7768e);
 }
 
 /* toast */

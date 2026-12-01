@@ -12,7 +12,7 @@ pub mod sop;
 pub mod store;
 
 pub use error::{AppError, Result};
-pub use kernel::{Kernel, HookOutcome};
+pub use kernel::{HookOutcome, Kernel};
 pub use model::*;
 pub use sop::{DEFAULT_SOP_NAME, DEFAULT_SOP_YAML};
 pub use store::Paths;

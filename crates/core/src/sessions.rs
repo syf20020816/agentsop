@@ -9,6 +9,11 @@ use crate::model::SessionMeta;
 
 pub const AGENTS: [&str; 2] = ["codex", "claude-code"];
 
+/// 客户端/机器人自建的辅助线程（如 Codex 的 Guardian review），不是人的任务，不进候选列表。
+fn is_hidden_title(title: &str) -> bool {
+    title.trim().eq_ignore_ascii_case("guardian review")
+}
+
 fn normalize(name: &str) -> &str {
     match name {
         "claude" => "claude-code",
@@ -27,12 +32,14 @@ pub fn list(agent: &str, known: &BTreeMap<String, SessionMeta>) -> Vec<SessionMe
         map.insert(meta.id.clone(), meta);
     }
     for meta in known.values() {
-        if normalize(&meta.agent) != agent {
+        if normalize(&meta.agent) != agent || is_hidden_title(&meta.title) {
             continue;
         }
         match map.get_mut(&meta.id) {
             Some(existing) => {
-                if !meta.title.is_empty() {
+                // 本地索引里的标题（Codex 的 thread_name）更准，
+                // hook 登记表里的标题只是首个 prompt 或目录名，不能反过来覆盖。
+                if existing.title.is_empty() && !meta.title.is_empty() {
                     existing.title = meta.title.clone();
                 }
                 if !meta.repo.is_empty() {
@@ -49,7 +56,7 @@ pub fn list(agent: &str, known: &BTreeMap<String, SessionMeta>) -> Vec<SessionMe
     }
     let mut all: Vec<SessionMeta> = map.into_values().collect();
     all.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-    all.truncate(30);
+    all.truncate(200);
     all
 }
 
@@ -77,14 +84,17 @@ fn codex_sessions() -> Vec<SessionMeta> {
         let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
             continue;
         };
-        let Some(id) = value.get("id").and_then(|v| v.as_str()) else {
-            continue;
-        };
         let title = value
             .get("thread_name")
             .and_then(|v| v.as_str())
-            .unwrap_or("")
-            .to_string();
+            .unwrap_or("");
+        if is_hidden_title(title) {
+            continue;
+        }
+        let Some(id) = value.get("id").and_then(|v| v.as_str()) else {
+            continue;
+        };
+        let title = title.to_string();
         let updated_at = value
             .get("updated_at")
             .and_then(|v| v.as_str())
@@ -103,6 +113,29 @@ fn codex_sessions() -> Vec<SessionMeta> {
         );
     }
     map.into_values().collect()
+}
+
+/// Codex 线程名：`session_index.jsonl` 里的 `thread_name` 才是用户在 Codex 里看到的标题。
+pub fn codex_thread_name(id: &str) -> Option<String> {
+    let home = home()?;
+    let raw = fs::read_to_string(home.join(".codex/session_index.jsonl")).ok()?;
+    for line in raw.lines() {
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(line) else {
+            continue;
+        };
+        if value.get("id").and_then(|v| v.as_str()) != Some(id) {
+            continue;
+        }
+        let name = value
+            .get("thread_name")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        if !name.is_empty() {
+            return Some(name.to_string());
+        }
+    }
+    None
 }
 
 /// 从 rollout 文件第一行拿 session 的 cwd，只扫最近 60 天的文件。
@@ -170,10 +203,10 @@ fn claude_sessions() -> Vec<SessionMeta> {
             files.push((mtime, path));
         }
     }
-    files.sort_by(|a, b| b.0.cmp(&a.0));
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
 
     let mut out = Vec::new();
-    for (mtime, path) in files.into_iter().take(30) {
+    for (mtime, path) in files.into_iter().take(200) {
         let stem = path
             .file_stem()
             .and_then(|s| s.to_str())
@@ -190,14 +223,14 @@ fn claude_sessions() -> Vec<SessionMeta> {
             created_at: stamp(mtime),
             updated_at: stamp(mtime),
         };
-        if let Ok(text) = read_first_line(&path) {
-            if let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
-                if let Some(id) = value.get("sessionId").and_then(|v| v.as_str()) {
-                    meta.id = id.to_string();
-                }
-                if let Some(cwd) = value.get("cwd").and_then(|v| v.as_str()) {
-                    meta.repo = cwd.to_string();
-                }
+        if let Ok(text) = read_first_line(&path)
+            && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
+        {
+            if let Some(id) = value.get("sessionId").and_then(|v| v.as_str()) {
+                meta.id = id.to_string();
+            }
+            if let Some(cwd) = value.get("cwd").and_then(|v| v.as_str()) {
+                meta.repo = cwd.to_string();
             }
         }
         meta.title = claude_title(&path).unwrap_or_else(|| {
@@ -214,9 +247,11 @@ fn claude_sessions() -> Vec<SessionMeta> {
 }
 
 fn claude_title(path: &Path) -> Option<String> {
-    let text = fs::read_to_string(path).ok()?;
-    for line in text.lines().take(40) {
-        let value: serde_json::Value = serde_json::from_str(line).ok()?;
+    use std::io::BufRead;
+    // 会话文件可能几 MB，只逐行读头部找第一条用户消息，不整读。
+    let file = fs::File::open(path).ok()?;
+    for line in std::io::BufReader::new(file).lines().take(40).flatten() {
+        let value: serde_json::Value = serde_json::from_str(&line).ok()?;
         if value.get("type").and_then(|v| v.as_str()) != Some("user") {
             continue;
         }
@@ -239,7 +274,11 @@ fn claude_title(path: &Path) -> Option<String> {
 }
 
 fn summarize(text: &str) -> String {
-    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    let line = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("");
     let flat = line.split_whitespace().collect::<Vec<_>>().join(" ");
     if flat.chars().count() > 40 {
         flat.chars().take(39).collect::<String>() + "…"

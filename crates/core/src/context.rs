@@ -26,7 +26,9 @@ pub fn render(run: &Run) -> String {
             "\n当前节点：{} {}（{}",
             idx,
             spec.map(|s| s.title_or_id()).unwrap_or(current),
-            state.map(|s| node_status_label(s.status)).unwrap_or("pending")
+            state
+                .map(|s| node_status_label(s.status))
+                .unwrap_or("pending")
         ));
         if let Some(agent) = spec.and_then(|s| s.agent.as_deref()) {
             out.push_str(&format!(" · {}", agent));
@@ -40,15 +42,15 @@ pub fn render(run: &Run) -> String {
             out.push_str(&format!("默认 Prompt：{}\n", prompt));
         }
 
-        if let Some(state) = state {
-            if state.status == NodeStatus::WaitingHuman {
-                let question = state
-                    .question
-                    .as_deref()
-                    .or_else(|| spec.and_then(|s| s.prompt.as_deref()))
-                    .unwrap_or("等待人工确认");
-                out.push_str(&format!("等待人确认：{}\n", question));
-            }
+        if let Some(state) = state
+            && state.status == NodeStatus::WaitingHuman
+        {
+            let question = state
+                .question
+                .as_deref()
+                .or_else(|| spec.and_then(|s| s.prompt.as_deref()))
+                .unwrap_or("等待人工确认");
+            out.push_str(&format!("等待人确认：{}\n", question));
         }
 
         let artifacts = spec
@@ -90,7 +92,12 @@ pub fn render(run: &Run) -> String {
         .collect();
     out.push_str(&format!("\n进度：{}\n", progress.join(" · ")));
 
-    if run.sop.edges.iter().any(|e| e.kind == crate::model::EdgeKind::Retry) {
+    if run
+        .sop
+        .edges
+        .iter()
+        .any(|e| e.kind == crate::model::EdgeKind::Retry)
+    {
         out.push_str("\n规则：被打回时按人的备注修改，不要跳过节点，也不要自行推进状态。\n");
     }
 

@@ -96,7 +96,9 @@ fn detect_cycle(sop: &Sop) -> Result<()> {
     let mut indegree: HashMap<&str, usize> = sop.nodes.iter().map(|n| (n.id.as_str(), 0)).collect();
     let mut out: HashMap<&str, Vec<&str>> = HashMap::new();
     for edge in sop.edges.iter().filter(|e| e.kind == EdgeKind::Normal) {
-        out.entry(edge.from.as_str()).or_default().push(edge.to.as_str());
+        out.entry(edge.from.as_str())
+            .or_default()
+            .push(edge.to.as_str());
         *indegree.entry(edge.to.as_str()).or_insert(0) += 1;
     }
     let mut queue: VecDeque<&str> = indegree

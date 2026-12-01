@@ -344,19 +344,21 @@ impl Kernel {
                     continue;
                 }
                 let title = spec.title_or_id().to_string();
-                let mut keys = vec![title.clone()];
-                if let Some(done) = &spec.done {
-                    for artifact in &done.artifacts {
-                        if let Some(file) = std::path::Path::new(artifact).file_name() {
-                            keys.push(file.to_string_lossy().to_string());
-                        }
-                    }
-                }
-                let matched = keys.iter().any(|k| {
-                    let k = k.split_whitespace().collect::<String>().to_lowercase();
-                    k.chars().count() >= 2 && hay.contains(&k)
-                });
-                if !matched {
+                let norm_title = title.split_whitespace().collect::<String>().to_lowercase();
+                // 标题整体子串（快路径），或领域词全命中，或产物文件名命中：prompt 往往是
+                // 动作描述（如「用 /api-getter 写入spec」），逐词对齐才对得上「API设计」这类标题。
+                let tokens = Self::title_tokens(&title);
+                let tokens_hit = !tokens.is_empty() && tokens.iter().all(|t| hay.contains(t));
+                let artifact_hit = spec
+                    .done
+                    .as_ref()
+                    .map(|d| d.artifacts.as_slice())
+                    .unwrap_or(&[])
+                    .iter()
+                    .any(|artifact| {
+                        Self::artifact_file_key(artifact).is_some_and(|file| hay.contains(&file))
+                    });
+                if !(hay.contains(&norm_title) || tokens_hit || artifact_hit) {
                     continue;
                 }
                 let label = format!("会话里已提前涉及「{}」", title);
@@ -434,6 +436,99 @@ impl Kernel {
                 serde_json::json!({}),
             )
         })
+    }
+
+    /// 节点标题 → 领域词：ASCII 词按符号切段（≥2 字符）；中文段剔除泛化动词后分段。
+    /// 「API设计」→ ["api"]；「spec拆解」→ ["spec"]；「埋点修改」→ ["埋点"]；
+    /// 「需求理解转技术文档」→ ["需求", "技术文档"]。
+    fn title_tokens(title: &str) -> Vec<String> {
+        const GENERIC: &[&str] = &[
+            "设计",
+            "修改",
+            "编写",
+            "拆解",
+            "评审",
+            "理解",
+            "联调",
+            "回归",
+            "自测",
+            "验收",
+            "排查",
+            "重构",
+            "实现",
+            "开发",
+            "发布",
+            "处理",
+            "调整",
+            "梳理",
+            "优化",
+            "检查",
+            "更新",
+            "整理",
+            "补充",
+            "分析",
+            "生成",
+            "转技术",
+            "转",
+        ];
+        fn push_cjk(seg: &str, tokens: &mut Vec<String>) {
+            let mut s = seg.to_string();
+            for g in GENERIC {
+                s = s.replace(g, "|");
+            }
+            for piece in s.split('|') {
+                if piece.chars().count() >= 2 {
+                    tokens.push(piece.to_string());
+                }
+            }
+        }
+        let mut tokens = Vec::new();
+        let mut ascii = String::new();
+        let mut cjk = String::new();
+        for ch in title.chars() {
+            if ch.is_ascii_alphanumeric() {
+                if !cjk.is_empty() {
+                    push_cjk(&cjk, &mut tokens);
+                    cjk.clear();
+                }
+                ascii.push(ch.to_ascii_lowercase());
+            } else if (ch as u32) > 0x2E7F {
+                // CJK 及全角区
+                if !ascii.is_empty() {
+                    if ascii.chars().count() >= 2 {
+                        tokens.push(ascii.clone());
+                    }
+                    ascii.clear();
+                }
+                cjk.push(ch);
+            } else {
+                // 符号/空白：段分隔符
+                if ascii.chars().count() >= 2 {
+                    tokens.push(ascii.clone());
+                }
+                ascii.clear();
+                if !cjk.is_empty() {
+                    push_cjk(&cjk, &mut tokens);
+                    cjk.clear();
+                }
+            }
+        }
+        if ascii.chars().count() >= 2 {
+            tokens.push(ascii);
+        }
+        if !cjk.is_empty() {
+            push_cjk(&cjk, &mut tokens);
+        }
+        tokens
+    }
+
+    /// 产物路径 → 文件名匹配键（归一化，≥3 字符才参与）。
+    fn artifact_file_key(artifact: &str) -> Option<String> {
+        let file = std::path::Path::new(artifact)
+            .file_name()
+            .map(|f| f.to_string_lossy().to_string())?;
+        let file = file.split_whitespace().collect::<String>().to_lowercase();
+        (file.chars().count() >= 3).then_some(file)
     }
 
     /// Agent 主动请人决策：把当前节点挂起为 waiting_human，但不推进节点。

@@ -16,6 +16,62 @@ fn temp_kernel() -> (tempfile::TempDir, Kernel) {
 }
 
 #[test]
+fn prompt_mention_matches_domain_tokens_of_future_nodes() {
+    let (_dir, mut k) = temp_kernel();
+    let yaml = r#"sop: pre
+version: 1
+title: 提前产出
+entry: n1
+nodes:
+  - id: n1
+    type: agent
+    title: 埋点修改
+    done:
+      events: [Stop]
+  - id: n2
+    type: agent
+    title: API设计
+    done:
+      events: [Stop]
+  - id: n3
+    type: agent
+    title: spec拆解
+    done:
+      events: [Stop]
+      artifacts: ["docs/api.md"]
+edges:
+  - { from: n1, to: n2 }
+  - { from: n2, to: n3 }
+"#;
+    k.paths().save_sop("pre", yaml).expect("save");
+    let snap = k
+        .start_run(
+            "pre",
+            std::env::temp_dir().to_str().unwrap(),
+            Default::default(),
+        )
+        .expect("start");
+
+    // 用户在会话里提前做了 API 相关的事：prompt 没有字面「API设计」，
+    // 但领域词 api / spec.md 产物应命中 n2。
+    k.note_prompt_mentions(&snap.run_id, "用 /api-getter -p pc 改动写入 docs/api.md")
+        .expect("note");
+
+    let snap = k.snapshot(&snap.run_id).expect("snapshot");
+    let by = |id: &str| {
+        snap.nodes
+            .iter()
+            .find(|n| n.id == id)
+            .expect("node")
+            .clone()
+    };
+    assert_eq!(by("n2").pre_evidence.len(), 1, "API设计 应登记提前产出");
+    assert!(by("n2").pre_evidence[0].label.contains("API设计"));
+    // 当前节点即使 prompt 命中也不登记。
+    assert_eq!(by("n1").pre_evidence.len(), 0, "当前节点不登记");
+}
+
+#[test]
 fn sop_is_validated() {
     let bad = r#"
 sop: bad

@@ -139,6 +139,12 @@ button {
   color: var(--as-text-1);
 }
 
+/* 解绑按钮：与「+」同形，红色 hover 提示是破坏性动作。 */
+.sb-minus:hover {
+  background: var(--as-hover);
+  color: var(--as-danger, #e5484d);
+}
+
 /* 会话条内层行：改绑提示整行折到下面，不挤这一行。 */
 .sb-row {
   display: flex;

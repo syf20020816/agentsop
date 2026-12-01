@@ -7,6 +7,7 @@ export function SessionBar(props: {
   activeTitle?: string;
   onChange: (sessionId: string, force: boolean) => void;
   onNew: () => void;
+  onUnbind: () => void;
 }) {
   const active = props.activeSession && props.activeSession !== props.bound;
   return (
@@ -34,6 +35,15 @@ export function SessionBar(props: {
         <button className="sb-plus" title="新建一次绑定：回到初始绑定界面选会话和 SOP" onClick={props.onNew}>
           +
         </button>
+        {props.bound && (
+          <button
+            className="sb-plus sb-minus"
+            title="解除绑定：hook 不再驱动这次运行，进度保留"
+            onClick={props.onUnbind}
+          >
+            −
+          </button>
+        )}
       </div>
       {active && (
         <button

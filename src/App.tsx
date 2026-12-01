@@ -285,12 +285,10 @@ export default function App() {
   );
 
   // 目标会话已经绑定在另一个运行上：直接切到那个运行看进度，而不是把会话重绑到当前运行。
-  // bound_session 是权威归属；历史改绑可能在多个 run 的 sessions 里留下同一会话，先按精确绑定找。
+  // 只认 bound_session（权威归属）：历史改绑/hook attach 会在多个 run 的 sessions 里
+  // 留下同一会话的残留映射，拿它当归属会把没绑定过的会话也认成旧 run 的。
   const findRunBySession = useCallback(
-    (sessionId: string) =>
-      runs.find((r) => r.bound_session === sessionId) ??
-      runs.find((r) => r.sessions.some((s) => s.id === sessionId)) ??
-      null,
+    (sessionId: string) => runs.find((r) => r.bound_session === sessionId) ?? null,
     [runs],
   );
 
@@ -749,6 +747,7 @@ export default function App() {
         activeTitle={sessionOptions.find((s) => s.id === snap.active_session)?.title}
         onChange={(sessionId, force) => void bindSession(sessionId, force)}
         onNew={() => setBindingMode(true)}
+        onUnbind={() => void bindSession("", false)}
       />
 
       <NodeRail nodes={snap.nodes} shownId={shown?.id} onSelect={setSelected} />

@@ -696,15 +696,19 @@ impl Kernel {
         force: bool,
     ) -> Result<Snapshot> {
         self.mutate(run_id, |run, paths| {
+            // 解绑是人明确的动作，不受锁定限制：解绑后 hook 不再驱动这次运行。
+            if session_id.is_empty() {
+                // 同时清掉该会话在 sessions 里的映射，避免 hook 再解析回这个 run。
+                if let Some(bound) = run.bound_session.take() {
+                    run.sessions.remove(&bound);
+                }
+                run.last_hook_session = None;
+                return emit(run, paths, "session.unbound", None, serde_json::json!({}));
+            }
             if !force && run.sessions_locked() {
                 return Err(AppError::invalid_transition(
                     "SOP 已经开始推进，绑定会话不能再改；如需换任务请用「+」重新绑定或新建运行",
                 ));
-            }
-            if session_id.is_empty() {
-                run.bound_session = None;
-                run.last_hook_session = None;
-                return emit(run, paths, "session.unbound", None, serde_json::json!({}));
             }
             let target = run.current.clone().unwrap_or_default();
             if !target.is_empty() {
@@ -956,13 +960,24 @@ impl Kernel {
         {
             return Some(id.to_string());
         }
-        if let Some(sid) = session
-            && let Some((id, _)) = self
+        if let Some(sid) = session {
+            // 当前绑定关系优先：历史改绑可能在多个 run 的 sessions 里留下同一会话，
+            // 只有 bound_session 才是权威归属。
+            if let Some((id, _)) = self
+                .runs
+                .iter()
+                .find(|(_, run)| run.bound_session.as_deref() == Some(sid))
+            {
+                return Some(id.clone());
+            }
+            // 兜底：曾经 attach 过的会话按历史映射路由。
+            if let Some((id, _)) = self
                 .runs
                 .iter()
                 .find(|(_, run)| run.sessions.keys().any(|k| k == sid))
-        {
-            return Some(id.clone());
+            {
+                return Some(id.clone());
+            }
         }
         self.active_run_id()
     }

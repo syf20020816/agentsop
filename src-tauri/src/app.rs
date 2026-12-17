@@ -165,6 +165,7 @@ pub fn run() {
             jump_node,
             start_run,
             bind_session,
+            delete_run,
             list_agent_sessions,
             list_skills,
             open_agent_task,
@@ -570,6 +571,13 @@ fn decide(
     };
     let _ = app.emit(SNAPSHOT_EVENT, &snap);
     Ok(snap)
+}
+
+/// 解除会话绑定并销毁运行：直接删掉 `~/.agentsop/runs/<run_id>` 目录。
+#[tauri::command]
+fn delete_run(state: tauri::State<'_, PanelState>, run_id: String) -> Result<(), String> {
+    let mut kernel = state.kernel.lock().map_err(|e| e.to_string())?;
+    kernel.delete_run(&run_id).map_err(err_str)
 }
 
 /// 重启已完成的节点：改完并通过后，继续后续流程（已完成的后续节点不重跑）。

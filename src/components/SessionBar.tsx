@@ -20,7 +20,7 @@ export function SessionBar(props: {
           disabled={props.options.length === 0}
           title={
             props.locked
-              ? "已开始推进：切换会话会开新运行或切回已有运行，原进度保留"
+              ? "切换会话：已绑定的会话切回它自己的运行；未绑定的会话回到绑定界面重新选 SOP"
               : "把这个 SOP 绑定到某个任务；开始推进后 hook 自动接入"
           }
           onChange={(e) => props.onChange(e.target.value, false)}

@@ -259,6 +259,22 @@ impl Kernel {
         })
     }
 
+    /// 解除会话绑定并销毁这次运行：从内存移除并删掉整个 `runs/<run_id>` 目录。
+    pub fn delete_run(&mut self, run_id: &str) -> Result<()> {
+        if run_id.is_empty() || run_id.contains(['/', '\\']) || run_id.contains("..") {
+            return Err(AppError::invalid_transition("非法的运行 ID"));
+        }
+        let dir = self.paths.run_dir(run_id);
+        if !self.runs.contains_key(run_id) && !dir.exists() {
+            return Err(AppError::not_found(format!("运行「{}」不存在", run_id)));
+        }
+        if dir.exists() {
+            std::fs::remove_dir_all(&dir)?;
+        }
+        self.runs.remove(run_id);
+        Ok(())
+    }
+
     // ------------------------------------------------------------ 节点级
 
     pub fn complete_node(

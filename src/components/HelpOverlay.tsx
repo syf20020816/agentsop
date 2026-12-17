@@ -32,6 +32,7 @@ const ACTIONS: { action: string; desc: string; global?: boolean }[] = [
   { action: "modify", desc: "开侧会话修改当前节点" },
   { action: "reject", desc: "打回并写原因" },
   { action: "edit_sop", desc: "编辑 SOP" },
+  { action: "node_help", desc: "查看节点 Skill 参数" },
   { action: "pin", desc: "固定面板" },
   { action: "help", desc: "快捷键说明" },
 ];

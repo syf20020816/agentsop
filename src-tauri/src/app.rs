@@ -168,6 +168,7 @@ pub fn run() {
             delete_run,
             list_agent_sessions,
             list_skills,
+            skill_help,
             open_agent_task,
             fill_prompt,
             submit_prompt,
@@ -675,6 +676,12 @@ fn list_skills(agent: Option<String>) -> Vec<agentsop_core::skills::SkillMeta> {
     agentsop_core::skills::list(agent.as_deref())
 }
 
+/// 节点 Prompt 引用 `/skill` 的参数说明：解析对应 SKILL.md 的参数约定表（⌘D 面板用）。
+#[tauri::command]
+fn skill_help(prompt: String, agent: Option<String>) -> Option<agentsop_core::skills::SkillHelp> {
+    agentsop_core::skills::help_for_prompt(&prompt, agent.as_deref())
+}
+
 /// 空态里「新建会话」：只唤起 Agent，让用户在里面开一个新任务。
 #[tauri::command]
 fn open_agent_task(agent: String) -> Result<(), String> {
@@ -739,6 +746,7 @@ const DEFAULT_SHORTCUTS: &[(&str, &str)] = &[
     ("reject", "KeyZ"),                 // Z：打回
     ("edit_sop", "Super+KeyK"),         // ⌘K：编辑 SOP
     ("pin", "KeyP"),                    // P：固定面板
+    ("node_help", "Super+KeyD"),        // ⌘D：查看节点 Skill 参数
     ("help", "Shift+Slash"),            // ?：快捷键说明
 ];
 

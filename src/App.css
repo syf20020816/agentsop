@@ -68,7 +68,9 @@ button {
   border-radius: 12px;
   overflow: hidden;
   background: var(--as-bg);
-  box-shadow: inset 0 0 0 0.5px var(--as-line), var(--as-shadow);
+  box-shadow:
+    inset 0 0 0 0.5px var(--as-line),
+    var(--as-shadow);
   backdrop-filter: blur(24px) saturate(160%);
 }
 
@@ -422,6 +424,112 @@ button {
 .rail-row[data-s="waiting_human"] .rail-side {
   color: var(--as-human);
   font-weight: 550;
+}
+
+/* ---------------------------------------------------------------- params */
+
+.rail.params {
+  padding: 6px 8px;
+  user-select: text;
+}
+
+.params-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.params-cmd {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--as-accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.params-back {
+  flex: none;
+  font-size: 8.5px;
+  color: var(--as-text-3);
+}
+
+.params-back:hover {
+  color: var(--as-text);
+}
+
+.params-desc {
+  font-size: 10px;
+  line-height: 1.15;
+  color: var(--as-text-2);
+  margin-bottom: 6px;
+  padding-bottom: 6px;
+  border-bottom: 0.5px solid var(--as-line);
+  overflow: hidden;
+}
+
+.params-usage {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9px;
+  line-height: 13px;
+  color: var(--as-text);
+  background: var(--as-card);
+  border: 0.5px solid var(--as-line);
+  border-radius: 6px;
+  padding: 4px 6px;
+  margin-bottom: 6px;
+  overflow-wrap: anywhere;
+}
+
+.params-section {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  color: var(--as-text-3);
+  margin-bottom: 4px;
+}
+
+.params-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.params-row {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 4px 6px;
+  border: 0.5px solid var(--as-line);
+  background: var(--as-card);
+  border-radius: 6px;
+}
+
+.params-flag {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 13px;
+  color: var(--as-accent);
+  overflow-wrap: anywhere;
+}
+
+.params-text {
+  font-size: 10px;
+  line-height: 13px;
+  color: var(--as-text-2);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
+.params-empty {
+  font-size: 11px;
+  line-height: 14px;
+  color: var(--as-text-3);
+  padding: 2px 1px;
 }
 
 /* ---------------------------------------------------------------- detail */

@@ -2,7 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "./App.css";
-import type { Bootstrap, BrokenSop, KnownSession, Snapshot, SopDoc, SopMeta } from "./types";
+import type {
+  Bootstrap,
+  BrokenSop,
+  KnownSession,
+  SkillHelp,
+  Snapshot,
+  SopDoc,
+  SopMeta,
+} from "./types";
 import { STATUS_TEXT } from "./ui/format";
 import { Titlebar } from "./components/Titlebar";
 import { Statusbar } from "./components/Statusbar";
@@ -10,6 +18,7 @@ import { EditorOverlay } from "./components/EditorOverlay";
 import { EmptyState } from "./components/EmptyState";
 import { SessionBar } from "./components/SessionBar";
 import { NodeRail } from "./components/NodeRail";
+import { NodeParams } from "./components/NodeParams";
 import { NodeDetail } from "./components/NodeDetail";
 import { DecisionBar } from "./components/DecisionBar";
 import { MoreMenu, RunsPop } from "./components/RunPops";
@@ -37,9 +46,14 @@ export default function App() {
     reject: "KeyZ",
     edit_sop: "Super+KeyK",
     pin: "KeyP",
+    node_help: "Super+KeyD",
     help: "Shift+Slash",
   });
   const [pop, setPop] = useState<"none" | "runs" | "more">("none");
+  // ⌘D：把中间节点列表换成当前节点 Skill 的参数面板。
+  const [helpView, setHelpView] = useState(false);
+  const [skillHelp, setSkillHelp] = useState<SkillHelp | null>(null);
+  const [skillLoading, setSkillLoading] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [pinned, setPinned] = useState(true);
   // 「+」进入的绑定视图：有运行时也显示初始绑定界面，绑定完成后回到运行态。
@@ -157,6 +171,42 @@ export default function App() {
       0,
     [snap],
   );
+
+  const helpNodeId = shown?.id ?? null;
+  const helpPrompt = shown ? (shown.default_prompt ?? shown.prompt ?? "").trim() : "";
+  const helpAgent = shown?.agent ?? null;
+
+  // ⌘D 参数面板：选中节点变化或重新打开时，解析该节点 Prompt 引用的 /skill 参数表。
+  useEffect(() => {
+    if (!snap || bindingMode) {
+      setHelpView(false);
+      setSkillHelp(null);
+      setSkillLoading(false);
+      return;
+    }
+    if (!helpView || !helpNodeId) return;
+    if (!helpPrompt) {
+      setSkillHelp(null);
+      setSkillLoading(false);
+      return;
+    }
+    let alive = true;
+    setSkillHelp(null);
+    setSkillLoading(true);
+    invoke<SkillHelp | null>("skill_help", { prompt: helpPrompt, agent: helpAgent })
+      .then((res) => {
+        if (alive) setSkillHelp(res);
+      })
+      .catch(() => {
+        if (alive) setSkillHelp(null);
+      })
+      .finally(() => {
+        if (alive) setSkillLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [snap, bindingMode, helpView, helpNodeId, helpPrompt, helpAgent]);
 
   const canDecide =
     !!snap &&
@@ -635,6 +685,7 @@ export default function App() {
         if (bindConflict) setBindConflict(null);
         else if (overlay !== "none") setOverlay("none");
         else if (pop !== "none") setPop("none");
+        else if (helpView) setHelpView(false);
         else if (bindingMode && snap) setBindingMode(false);
         return;
       }
@@ -657,6 +708,10 @@ export default function App() {
         case "help":
           e.preventDefault();
           setOverlay("help");
+          break;
+        case "node_help":
+          e.preventDefault();
+          if (!bindingMode) setHelpView((v) => !v);
           break;
         case "select_next":
           e.preventDefault();
@@ -699,6 +754,7 @@ export default function App() {
     overlay,
     pop,
     bindingMode,
+    helpView,
     bindConflict,
     shortcuts,
     openEditor,
@@ -811,7 +867,16 @@ export default function App() {
         onUnbind={() => void bindSession("", false)}
       />
 
-      <NodeRail nodes={snap.nodes} shownId={shown?.id} onSelect={setSelected} />
+      {helpView && shown ? (
+        <NodeParams
+          node={shown}
+          help={skillHelp}
+          loading={skillLoading}
+          onClose={() => setHelpView(false)}
+        />
+      ) : (
+        <NodeRail nodes={snap.nodes} shownId={shown?.id} onSelect={setSelected} />
+      )}
 
       {shown && (
         <NodeDetail

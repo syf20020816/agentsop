@@ -165,8 +165,10 @@ pub fn run() {
             jump_node,
             start_run,
             bind_session,
+            delete_run,
             list_agent_sessions,
             list_skills,
+            skill_help,
             open_agent_task,
             fill_prompt,
             submit_prompt,
@@ -572,6 +574,13 @@ fn decide(
     Ok(snap)
 }
 
+/// 解除会话绑定并销毁运行：直接删掉 `~/.agentsop/runs/<run_id>` 目录。
+#[tauri::command]
+fn delete_run(state: tauri::State<'_, PanelState>, run_id: String) -> Result<(), String> {
+    let mut kernel = state.kernel.lock().map_err(|e| e.to_string())?;
+    kernel.delete_run(&run_id).map_err(err_str)
+}
+
 /// 重启已完成的节点：改完并通过后，继续后续流程（已完成的后续节点不重跑）。
 #[tauri::command]
 fn restart_node(
@@ -667,6 +676,12 @@ fn list_skills(agent: Option<String>) -> Vec<agentsop_core::skills::SkillMeta> {
     agentsop_core::skills::list(agent.as_deref())
 }
 
+/// 节点 Prompt 引用 `/skill` 的参数说明：解析对应 SKILL.md 的参数约定表（⌘D 面板用）。
+#[tauri::command]
+fn skill_help(prompt: String, agent: Option<String>) -> Option<agentsop_core::skills::SkillHelp> {
+    agentsop_core::skills::help_for_prompt(&prompt, agent.as_deref())
+}
+
 /// 空态里「新建会话」：只唤起 Agent，让用户在里面开一个新任务。
 #[tauri::command]
 fn open_agent_task(agent: String) -> Result<(), String> {
@@ -731,6 +746,7 @@ const DEFAULT_SHORTCUTS: &[(&str, &str)] = &[
     ("reject", "KeyZ"),                 // Z：打回
     ("edit_sop", "Super+KeyK"),         // ⌘K：编辑 SOP
     ("pin", "KeyP"),                    // P：固定面板
+    ("node_help", "Super+KeyD"),        // ⌘D：查看节点 Skill 参数
     ("help", "Shift+Slash"),            // ?：快捷键说明
 ];
 

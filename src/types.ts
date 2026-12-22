@@ -66,6 +66,21 @@ export interface SkillMeta {
   agent: string;
 }
 
+export interface SkillParam {
+  flag: string;
+  desc: string;
+}
+
+/** 节点 Prompt 引用的 /skill 的参数说明（⌘D 面板用）。 */
+export interface SkillHelp {
+  name: string;
+  description: string;
+  agent: string;
+  section?: string | null;
+  usage?: string | null;
+  params: SkillParam[];
+}
+
 export interface SopNode {
   id: string;
   type: "human" | "agent" | "auto";

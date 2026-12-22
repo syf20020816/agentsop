@@ -2,7 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import "./App.css";
-import type { Bootstrap, BrokenSop, KnownSession, Snapshot, SopDoc, SopMeta } from "./types";
+import type {
+  Bootstrap,
+  BrokenSop,
+  KnownSession,
+  SkillHelp,
+  Snapshot,
+  SopDoc,
+  SopMeta,
+} from "./types";
 import { STATUS_TEXT } from "./ui/format";
 import { Titlebar } from "./components/Titlebar";
 import { Statusbar } from "./components/Statusbar";
@@ -10,11 +18,13 @@ import { EditorOverlay } from "./components/EditorOverlay";
 import { EmptyState } from "./components/EmptyState";
 import { SessionBar } from "./components/SessionBar";
 import { NodeRail } from "./components/NodeRail";
+import { NodeParams } from "./components/NodeParams";
 import { NodeDetail } from "./components/NodeDetail";
 import { DecisionBar } from "./components/DecisionBar";
 import { MoreMenu, RunsPop } from "./components/RunPops";
 import { HelpOverlay, type ShortcutMap } from "./components/HelpOverlay";
 import { RejectOverlay } from "./components/RejectOverlay";
+import { BindConflictOverlay } from "./components/BindConflictOverlay";
 
 export default function App() {
   const [booted, setBooted] = useState(false);
@@ -36,9 +46,14 @@ export default function App() {
     reject: "KeyZ",
     edit_sop: "Super+KeyK",
     pin: "KeyP",
+    node_help: "Super+KeyD",
     help: "Shift+Slash",
   });
   const [pop, setPop] = useState<"none" | "runs" | "more">("none");
+  // ⌘D：把中间节点列表换成当前节点 Skill 的参数面板。
+  const [helpView, setHelpView] = useState(false);
+  const [skillHelp, setSkillHelp] = useState<SkillHelp | null>(null);
+  const [skillLoading, setSkillLoading] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [pinned, setPinned] = useState(true);
   // 「+」进入的绑定视图：有运行时也显示初始绑定界面，绑定完成后回到运行态。
@@ -48,6 +63,12 @@ export default function App() {
   const [bindSessionId, setBindSessionId] = useState("");
   const [agentSessions, setAgentSessions] = useState<KnownSession[]>([]);
   const [bindSop, setBindSop] = useState("");
+  // 初始绑定界面选到已绑定过的会话时，弹出的冲突确认。
+  const [bindConflict, setBindConflict] = useState<{
+    sessionId: string;
+    sessionTitle: string;
+    run: Snapshot;
+  } | null>(null);
 
   const [sopDoc, setSopDoc] = useState<SopDoc | null>(null);
   const [sopName, setSopName] = useState<string>("");
@@ -150,6 +171,42 @@ export default function App() {
       0,
     [snap],
   );
+
+  const helpNodeId = shown?.id ?? null;
+  const helpPrompt = shown ? (shown.default_prompt ?? shown.prompt ?? "").trim() : "";
+  const helpAgent = shown?.agent ?? null;
+
+  // ⌘D 参数面板：选中节点变化或重新打开时，解析该节点 Prompt 引用的 /skill 参数表。
+  useEffect(() => {
+    if (!snap || bindingMode) {
+      setHelpView(false);
+      setSkillHelp(null);
+      setSkillLoading(false);
+      return;
+    }
+    if (!helpView || !helpNodeId) return;
+    if (!helpPrompt) {
+      setSkillHelp(null);
+      setSkillLoading(false);
+      return;
+    }
+    let alive = true;
+    setSkillHelp(null);
+    setSkillLoading(true);
+    invoke<SkillHelp | null>("skill_help", { prompt: helpPrompt, agent: helpAgent })
+      .then((res) => {
+        if (alive) setSkillHelp(res);
+      })
+      .catch(() => {
+        if (alive) setSkillHelp(null);
+      })
+      .finally(() => {
+        if (alive) setSkillLoading(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [snap, bindingMode, helpView, helpNodeId, helpPrompt, helpAgent]);
 
   const canDecide =
     !!snap &&
@@ -319,39 +376,32 @@ export default function App() {
         return;
       }
       if (owner) return;
-      // 已开始推进的运行遇到新会话：切换 = 以同一 SOP 为它开一次新运行（状态重置）。
-      // 原运行的进度和绑定原样保留，切回原会话即恢复。
-      if (snap.session_locked && !force) {
+      // 「改绑到正在活动的会话」：明确的动作，直接把当前运行绑过去。
+      if (force) {
         try {
-          const next = await invoke<Snapshot>("start_run", {
-            sop: snap.sop.name,
-            repo: snap.repo || "~",
-            vars: {},
-            agent: snap.agent ?? null,
+          const next = await invoke<Snapshot>("bind_session", {
+            runId: snap.run_id,
             sessionId,
+            force: true,
           });
           setSnap(next);
           setRuns((prev) => [next, ...prev.filter((r) => r.run_id !== next.run_id)]);
-          setSelected(next.current_node ?? null);
-          say("已为这个会话开新运行，SOP 从头开始；原运行进度保留");
+          say("已改绑到正在活动的会话");
         } catch (err) {
           say(String(err));
         }
         return;
       }
-      // 未开始推进，或「改绑到正在活动的会话」：绑定/强制改绑当前运行。
-      try {
-        const next = await invoke<Snapshot>("bind_session", {
-          runId: snap.run_id,
-          sessionId,
-          force,
-        });
-        setSnap(next);
-        setRuns((prev) => [next, ...prev.filter((r) => r.run_id !== next.run_id)]);
-        say(force ? "已改绑到正在活动的会话" : "已绑定这个会话");
-      } catch (err) {
-        say(String(err));
-      }
+      // 选了一个还没绑定运行的会话：回到初始绑定界面，由用户重新选 SOP 再绑定，
+      // 不自动用当前 SOP 开新运行。
+      const agent =
+        (snap.known_sessions ?? []).find((s) => s.id === sessionId)?.agent ??
+        snap.sessions.find((s) => s.id === sessionId)?.agent ??
+        "";
+      if (agent) setBindAgent(agent);
+      setBindSop(snap.sop.name);
+      setBindSessionId(sessionId);
+      setBindingMode(true);
     },
     [snap, findRunBySession, loadRun, say],
   );
@@ -368,9 +418,11 @@ export default function App() {
     }
     const owner = findRunBySession(session.id);
     if (owner) {
-      setBindingMode(false);
-      await loadRun(owner.run_id);
-      say(`「${session.title || session.id.slice(0, 8)}」已有运行「${owner.sop.title}」，已切换过去`);
+      setBindConflict({
+        sessionId: session.id,
+        sessionTitle: session.title || session.id.slice(0, 8),
+        run: owner,
+      });
       return;
     }
     try {
@@ -390,7 +442,54 @@ export default function App() {
     } catch (err) {
       say(String(err));
     }
-  }, [agentSessions, bindSessionId, bindSop, sops, bindAgent, findRunBySession, loadRun, say]);
+  }, [agentSessions, bindSessionId, bindSop, sops, bindAgent, findRunBySession, say]);
+
+  // 初始绑定界面点选会话：已绑定过运行的先弹确认，不让用户重复绑定造成冲突。
+  const pickBindSession = useCallback(
+    (sessionId: string) => {
+      const owner = findRunBySession(sessionId);
+      if (owner) {
+        const sess = agentSessions.find((s) => s.id === sessionId);
+        setBindConflict({
+          sessionId,
+          sessionTitle: sess?.title || sessionId.slice(0, 8),
+          run: owner,
+        });
+        return;
+      }
+      setBindSessionId(sessionId);
+    },
+    [findRunBySession, agentSessions],
+  );
+
+  // 冲突浮层「运行」：直接进入已绑定的那个运行。
+  const runConflictRun = useCallback(async () => {
+    if (!bindConflict) return;
+    const run = bindConflict.run;
+    setBindConflict(null);
+    setBindingMode(false);
+    await loadRun(run.run_id);
+    say(`已切到已绑定的「${run.sop.title}」`);
+  }, [bindConflict, loadRun, say]);
+
+  // 冲突浮层「解除」：解绑并直接销毁 runs/<run_id> 目录，留在绑定界面重新选择。
+  const unbindConflictRun = useCallback(async () => {
+    if (!bindConflict) return;
+    const { sessionId, run } = bindConflict;
+    try {
+      await invoke("delete_run", { runId: run.run_id });
+      setRuns((prev) => prev.filter((r) => r.run_id !== run.run_id));
+      if (snap?.run_id === run.run_id) {
+        setSnap(null);
+        setSelected(null);
+      }
+      setBindConflict(null);
+      setBindSessionId(sessionId);
+      say("已解除绑定并删除该运行");
+    } catch (err) {
+      say(String(err));
+    }
+  }, [bindConflict, snap, say]);
 
   const createTask = useCallback(async () => {
     try {
@@ -583,8 +682,10 @@ export default function App() {
         e.target instanceof HTMLElement &&
         ["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName);
       if (e.key === "Escape") {
-        if (overlay !== "none") setOverlay("none");
+        if (bindConflict) setBindConflict(null);
+        else if (overlay !== "none") setOverlay("none");
         else if (pop !== "none") setPop("none");
+        else if (helpView) setHelpView(false);
         else if (bindingMode && snap) setBindingMode(false);
         return;
       }
@@ -607,6 +708,10 @@ export default function App() {
         case "help":
           e.preventDefault();
           setOverlay("help");
+          break;
+        case "node_help":
+          e.preventDefault();
+          if (!bindingMode) setHelpView((v) => !v);
           break;
         case "select_next":
           e.preventDefault();
@@ -649,6 +754,8 @@ export default function App() {
     overlay,
     pop,
     bindingMode,
+    helpView,
+    bindConflict,
     shortcuts,
     openEditor,
     fillPrompt,
@@ -696,7 +803,7 @@ export default function App() {
           }}
           sessions={agentSessions}
           sessionId={bindSessionId}
-          onSession={setBindSessionId}
+          onSession={pickBindSession}
           sops={sops}
           bindSop={bindSop}
           onBindSop={setBindSop}
@@ -719,6 +826,16 @@ export default function App() {
             shortcuts={shortcuts}
             onChange={setShortcuts}
             onClose={() => setOverlay("none")}
+          />
+        )}
+        {bindConflict && (
+          <BindConflictOverlay
+            sessionTitle={bindConflict.sessionTitle}
+            sopTitle={bindConflict.run.sop.title}
+            runId={bindConflict.run.run_id}
+            onRun={() => void runConflictRun()}
+            onUnbind={() => void unbindConflictRun()}
+            onCancel={() => setBindConflict(null)}
           />
         )}
         {editorOverlay}
@@ -750,7 +867,16 @@ export default function App() {
         onUnbind={() => void bindSession("", false)}
       />
 
-      <NodeRail nodes={snap.nodes} shownId={shown?.id} onSelect={setSelected} />
+      {helpView && shown ? (
+        <NodeParams
+          node={shown}
+          help={skillHelp}
+          loading={skillLoading}
+          onClose={() => setHelpView(false)}
+        />
+      ) : (
+        <NodeRail nodes={snap.nodes} shownId={shown?.id} onSelect={setSelected} />
+      )}
 
       {shown && (
         <NodeDetail
